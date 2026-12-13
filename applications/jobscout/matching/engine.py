@@ -1,0 +1,161 @@
+"""Structured eligibility and ranking engine (rule-based + optional local embeddings)."""
+
+import math
+import re
+
+from applications.jobscout.models import (
+    CandidateProfile,
+    EligibilityAssessment,
+    EligibilityStatus,
+    NormalizedOpportunity,
+)
+
+_SENIOR_TITLE_RE = re.compile(
+    r"\b(senior|sr\.?|staff|principal|lead|manager|director|architect|head of|vp|iii|sde[\s\-]?(?:2|3|ii|iii)|l4|l5)\b",
+    re.IGNORECASE,
+)
+_FRESHER_MARKER_RE = re.compile(
+    r"\b(fresher|freshers|new grad|graduate|intern|internship|entry[\s\-]?level|trainee|apprentice|0[\s\-]+to[\s\-]+1|0[\s\-]+1\s*yrs?)\b",
+    re.IGNORECASE,
+)
+
+
+def _tokenize(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9\+\#]+", text.lower()))
+
+
+def _token_cosine_similarity(text_a: str, text_b: str) -> float:
+    toks_a = _tokenize(text_a)
+    toks_b = _tokenize(text_b)
+    if not toks_a or not toks_b:
+        return 0.0
+    overlap = len(toks_a & toks_b)
+    return overlap / math.sqrt(len(toks_a) * len(toks_b))
+
+
+class EligibilityEngine:
+    """Evaluates candidate eligibility and computes explainable match scores."""
+
+    def __init__(self, use_local_embeddings: bool = False) -> None:
+        self._embedder = None
+        if use_local_embeddings:
+            try:
+                from fastembed import TextEmbedding  # type: ignore[import-not-found]
+
+                self._embedder = TextEmbedding(model_name="BAAI/bge-small-en-v1.5")
+            except ImportError:
+                self._embedder = None
+
+    def _semantic_similarity(self, profile_text: str, job_text: str) -> float:
+        if self._embedder is not None:
+            vecs = list(self._embedder.embed([profile_text, job_text]))
+            a, b = vecs[0], vecs[1]
+            dot = float(sum(x * y for x, y in zip(a, b, strict=True)))
+            norm_a = math.sqrt(float(sum(x * x for x in a)))
+            norm_b = math.sqrt(float(sum(y * y for y in b)))
+            return dot / (norm_a * norm_b) if norm_a and norm_b else 0.0
+        return _token_cosine_similarity(profile_text, job_text)
+
+    def assess(
+        self, profile: CandidateProfile, opp: NormalizedOpportunity
+    ) -> EligibilityAssessment:
+        """Assess eligibility and compute a 0..100 match score with explicit reasons."""
+        reasons: list[str] = []
+        ineligible = False
+        needs_llm = False
+
+        # 1. Graduation year check (if explicitly stated)
+        if opp.grad_eligibility and profile.graduation_year not in opp.grad_eligibility:
+            ineligible = True
+            reasons.append(
+                f"Graduation year mismatch: requires {opp.grad_eligibility}, "
+                f"candidate is {profile.graduation_year}."
+            )
+        elif opp.grad_eligibility:
+            reasons.append(f"Graduation batch {profile.graduation_year} explicitly eligible.")
+
+        # 2. Experience & fresher-friendly check
+        title_lower = opp.title.lower()
+        combined_text = f"{opp.title}\n{opp.description}"
+        has_fresher_marker = bool(_FRESHER_MARKER_RE.search(combined_text))
+        is_senior_title = bool(_SENIOR_TITLE_RE.search(opp.title)) and not any(
+            kw in title_lower for kw in ("intern", "fresher", "graduate", "trainee")
+        )
+
+        exp_match = re.match(r"(\d+)\s*(?:\+|-)", opp.experience_req)
+        min_exp_years = int(exp_match.group(1)) if exp_match else None
+
+        if profile.experience_years == 0:
+            if is_senior_title:
+                ineligible = True
+                reasons.append(f"Role title '{opp.title}' targets experienced/senior candidates, not freshers.")
+            elif min_exp_years is not None and min_exp_years >= 1 and not has_fresher_marker:
+                ineligible = True
+                reasons.append(
+                    f"Experience requirement ({opp.experience_req}) does not accept 0-year freshers."
+                )
+            elif has_fresher_marker or "Fresher" in opp.experience_req:
+                reasons.append("Explicitly accepts freshers / graduates / interns.")
+        else:
+            if min_exp_years is not None and min_exp_years > profile.experience_years:
+                ineligible = True
+                reasons.append(
+                    f"Experience requirement ({opp.experience_req}) exceeds candidate's "
+                    f"{profile.experience_years} yr(s) experience."
+                )
+
+        # 3. Required vs preferred skills (missing preferred never disqualifies)
+        candidate_skills_lower = {s.lower() for s in profile.skills}
+        matched_req = [s for s in opp.skills_required if s.lower() in candidate_skills_lower]
+        missing_req = [s for s in opp.skills_required if s.lower() not in candidate_skills_lower]
+        matched_pref = [s for s in opp.skills_preferred if s.lower() in candidate_skills_lower]
+
+        if opp.skills_required:
+            req_ratio = len(matched_req) / len(opp.skills_required)
+            reasons.append(
+                f"Matched {len(matched_req)}/{len(opp.skills_required)} required skills: "
+                f"{', '.join(matched_req) or 'none'}."
+            )
+        else:
+            req_ratio = 0.5
+            reasons.append("No explicit required skills parsed; relying on semantic/role match.")
+
+        if matched_pref:
+            reasons.append(f"Matched preferred skills: {', '.join(matched_pref)}.")
+
+        # 4. Role alignment & semantic similarity
+        role_match = any(
+            any(tok in title_lower for tok in _tokenize(role) if len(tok) > 2)
+            for role in profile.target_roles
+        )
+        profile_summary = (
+            f"{profile.degree} {profile.branch} {profile.graduation_year}. "
+            f"Skills: {', '.join(profile.skills)}. "
+            f"Roles: {', '.join(profile.target_roles)}."
+        )
+        sim = self._semantic_similarity(profile_summary, f"{opp.title}\n{opp.description[:1500]}")
+
+        score = (req_ratio * 50.0) + (min(1.0, sim * 2.0) * 30.0) + (20.0 if role_match else 0.0)
+        score = round(min(100.0, max(0.0, score)), 2)
+
+        # Check for ambiguous conditions in JD
+        ambiguous_markers = ("equivalent experience", "or related field", "depending on")
+        if any(m in opp.description.lower() for m in ambiguous_markers) and 40.0 <= score <= 70.0:
+            needs_llm = True
+
+        if ineligible:
+            status = EligibilityStatus.INELIGIBLE
+        elif score >= 50.0 or (role_match and req_ratio >= 0.4):
+            status = EligibilityStatus.ELIGIBLE
+        else:
+            status = EligibilityStatus.MAYBE
+
+        return EligibilityAssessment(
+            eligibility_status=status,
+            match_score=score,
+            matched_required_skills=matched_req,
+            missing_required_skills=missing_req,
+            matched_preferred_skills=matched_pref,
+            reasons=reasons,
+            needs_llm_clarification=needs_llm,
+        )
