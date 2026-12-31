@@ -917,7 +917,13 @@ export default function App() {
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-neutral-400">
                               <span>{opp.location}</span>
                               <span>&middot;</span>
-                              <span>{opp.employment_type === "internship" ? "Internship" : "Full-time"}</span>
+                              {opp.employment_type === "funding_lead" ? (
+                                <span className="rounded border border-amber-800/70 bg-amber-950/60 px-1.5 py-0.5 text-xs font-medium text-amber-300">
+                                  Funding Lead
+                                </span>
+                              ) : (
+                                <span>{opp.employment_type === "internship" ? "Internship" : "Full-time"}</span>
+                              )}
                               <span>&middot;</span>
                               <span
                                 className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold ${

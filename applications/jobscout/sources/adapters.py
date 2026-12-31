@@ -654,6 +654,88 @@ class RedditHiringAdapter(DiscoverySourceAdapter):
         return items
 
 
+class HiringNewsRssAdapter(DiscoverySourceAdapter):
+    """Monitors Google News RSS for 2027 batch hiring drives and newly funded CS/AI startups."""
+
+    adapter_name = "hiring_news_rss"
+
+    _DEFAULT_HIRING_QUERIES = (
+        '"2027 batch" (hiring OR internship OR "off campus" OR "software engineer" OR AI) India',
+        '(AI OR ML OR GenAI OR LLM OR "software engineering") internship 2027 India',
+    )
+    _DEFAULT_FUNDING_QUERIES = (
+        '(AI OR GenAI OR LLM OR agentic OR "machine learning" OR SaaS OR DevTools OR startup) ("pre-seed" OR seed OR angel OR "raises" OR funding) India',
+        '(AI OR LLM OR "AI agent" OR SaaS OR developer) startup ("pre-seed" OR "seed round" OR "raises $")',
+    )
+
+    async def fetch(
+        self, config: dict[str, Any], client: httpx.AsyncClient | None = None
+    ) -> list[RawDiscoveredItem]:
+        from urllib.parse import quote_plus
+
+        mode = str(config.get("mode", "funding")).lower()
+        queries = list(
+            config.get("queries")
+            or (self._DEFAULT_FUNDING_QUERIES if mode == "funding" else self._DEFAULT_HIRING_QUERIES)
+        )
+        max_per_query = int(config.get("max_per_query", 15))
+        rss = RssFeedAdapter()
+        items: list[RawDiscoveredItem] = []
+        seen_urls: set[str] = set()
+
+        for query in queries:
+            encoded = quote_plus(query)
+            url = f"https://news.google.com/rss/search?q={encoded}&hl=en-IN&gl=IN&ceid=IN:en"
+            try:
+                raw_items = await rss.fetch(
+                    {
+                        "url": url,
+                        "name": f"google_news:{mode}",
+                        "source_type": SourceType.ARTICLE.value,
+                    },
+                    client=client,
+                )
+            except Exception as exc:  # noqa: BLE001 - continue if one feed request fails
+                structlog.get_logger().warning("google_news_rss_failed", query=query, error=str(exc))
+                continue
+
+            for item in raw_items[:max_per_query]:
+                if not item.source_url or item.source_url in seen_urls:
+                    continue
+                seen_urls.add(item.source_url)
+                clean_title = re.sub(r"\s+-\s+[^-]+$", "", item.title).strip()
+                if mode == "funding":
+                    company_guess = clean_title.split(" raises")[0].split(" raised")[0].split(" secures")[0][:100].strip()
+                    items.append(
+                        RawDiscoveredItem(
+                            source_name="startup_funding_radar",
+                            source_type=SourceType.JOB_BOARD,
+                            source_url=item.source_url,
+                            application_url=item.source_url,
+                            company=company_guess or "Funded Startup",
+                            title=f"[Funding Lead] {clean_title}"[:220],
+                            raw_html=item.raw_html,
+                            raw_text=item.raw_text or clean_title,
+                            location="India / Remote",
+                            work_mode="remote",
+                            employment_type="funding_lead",
+                            published_at=item.article_published_at or item.published_at,
+                            metadata={"kind": "funding_lead", "query": query},
+                        )
+                    )
+                else:
+                    items.append(
+                        item.model_copy(
+                            update={
+                                "source_name": "google_news_hiring",
+                                "location": "India / Remote",
+                                "metadata": {"kind": "hiring_news", "query": query},
+                            }
+                        )
+                    )
+        return items
+
+
 class SourceRegistry:
     """Registry mapping adapter_name -> DiscoverySourceAdapter."""
 
@@ -674,6 +756,7 @@ class SourceRegistry:
 
         reg = cls()
         reg.register(WebSearchAdapter())
+        reg.register(HiringNewsRssAdapter())
         reg.register(HackerNewsHiringAdapter())
         reg.register(WeWorkRemotelyAdapter())
         reg.register(RedditHiringAdapter())

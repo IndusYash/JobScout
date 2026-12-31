@@ -106,8 +106,15 @@ class EligibilityEngine:
         title_lower = opp.title.lower()
         combined_text = f"{opp.title}\n{opp.description}"
         has_fresher_marker = bool(_FRESHER_MARKER_RE.search(combined_text))
-        is_senior_title = bool(_SENIOR_TITLE_RE.search(opp.title)) and not any(
-            kw in title_lower for kw in ("intern", "fresher", "graduate", "trainee")
+        is_funding_lead = (
+            opp.employment_type == "funding_lead"
+            or "[funding lead]" in title_lower
+            or opp.raw_metadata.get("kind") == "funding_lead"
+        )
+        is_senior_title = (
+            bool(_SENIOR_TITLE_RE.search(opp.title))
+            and not is_funding_lead
+            and not any(kw in title_lower for kw in ("intern", "fresher", "graduate", "trainee"))
         )
 
         exp_match = re.match(r"(\d+)\s*(?:\+|-)", opp.experience_req)
@@ -160,7 +167,23 @@ class EligibilityEngine:
         is_cs_role = bool(_CS_GENERAL_ROLE_RE.search(opp.title))
         is_learn_on_job = bool(_LEARN_ON_JOB_ROLE_RE.search(opp.title))
 
-        if is_ai_role:
+        if is_funding_lead:
+            combined_low = f"{opp.title} {opp.description}".lower()
+            is_tech_funding = any(
+                kw in combined_low
+                for kw in (
+                    "ai", "llm", "genai", "ml", "machine learning", "saas", "software",
+                    "developer", "devtools", "cloud", "data", "tech", "agent", "cyber",
+                    "fintech", "automation", "analytics", "platform", "api", "robot", "startup",
+                )
+            )
+            if not is_tech_funding:
+                ineligible = True
+                reasons.append("Funding news is outside the CS / AI / tech domain.")
+            else:
+                role_bonus = 22.0
+                reasons.append("Newly funded CS/AI startup lead — explore & cold-email the team.")
+        elif is_ai_role:
             role_bonus = 24.0
             reasons.append("Priority AI/ML/Data role match.")
         elif role_match or is_cs_role:
@@ -215,7 +238,7 @@ class EligibilityEngine:
 
         if ineligible:
             status = EligibilityStatus.INELIGIBLE
-        elif score >= 50.0 or (is_ai_role and req_ratio >= 0.3) or ((role_match or is_cs_role) and req_ratio >= 0.4):
+        elif is_funding_lead or score >= 50.0 or (is_ai_role and req_ratio >= 0.3) or ((role_match or is_cs_role) and req_ratio >= 0.4):
             status = EligibilityStatus.ELIGIBLE
         elif is_learn_on_job:
             status = EligibilityStatus.ELIGIBLE if score >= 38.0 else EligibilityStatus.MAYBE

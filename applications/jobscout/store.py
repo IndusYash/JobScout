@@ -181,6 +181,20 @@ class JobScoutStore:
         existing_names = {s["name"] for s in existing}
         defaults = [
             {
+                "name": "startup_funding_radar",
+                "source_type": "JOB_BOARD",
+                "adapter_name": "hiring_news_rss",
+                "base_url": "https://news.google.com/rss",
+                "config": {"mode": "funding", "max_per_query": 15},
+            },
+            {
+                "name": "google_news_hiring",
+                "source_type": "ARTICLE",
+                "adapter_name": "hiring_news_rss",
+                "base_url": "https://news.google.com/rss",
+                "config": {"mode": "hiring", "max_per_query": 15},
+            },
+            {
                 "name": "hn_hiring",
                 "source_type": "JOB_BOARD",
                 "adapter_name": "hn_hiring",
