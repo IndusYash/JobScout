@@ -639,7 +639,7 @@ export default function App() {
             <button
               type="submit"
               disabled={busy}
-              className="w-full rounded-md bg-neutral-100 py-2.5 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+              className="w-full rounded-md bg-indigo-600 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-500 disabled:opacity-50"
             >
               {busy ? "Please wait..." : authMode === "login" ? "Sign in" : "Create account"}
             </button>
@@ -690,13 +690,16 @@ export default function App() {
   });
 
   return (
-    <div className="flex min-h-screen bg-neutral-950 text-neutral-100">
+    <div className="flex min-h-screen bg-slate-950 text-slate-100">
       {/* Sidebar */}
-      <aside className="flex w-64 shrink-0 flex-col justify-between border-r border-neutral-800 bg-neutral-900/70 px-4 py-6">
+      <aside className="flex w-64 shrink-0 flex-col justify-between border-r border-slate-800/80 bg-slate-900/70 px-4 py-6">
         <div className="space-y-6">
           <div className="px-2">
-            <div className="text-base font-semibold tracking-tight text-neutral-100">JobScout</div>
-            <div className="text-xs text-neutral-500">Agentic Harness v0.1</div>
+            <div className="flex items-center gap-2 text-base font-semibold tracking-tight text-white">
+              <span className="inline-block h-2.5 w-2.5 rounded-full bg-gradient-to-tr from-indigo-500 to-emerald-400" />
+              <span>JobScout</span>
+            </div>
+            <div className="text-xs text-slate-400">Agentic Harness v0.1</div>
           </div>
           <nav className="space-y-1">
             {[
@@ -715,8 +718,8 @@ export default function App() {
                 onClick={() => setTab(item.id)}
                 className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-sm transition-colors ${
                   tab === item.id
-                    ? "bg-neutral-800 font-medium text-neutral-100"
-                    : "text-neutral-400 hover:bg-neutral-800/50 hover:text-neutral-200"
+                    ? "border-l-2 border-indigo-400 bg-indigo-500/15 font-medium text-indigo-200"
+                    : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-100"
                 }`}
               >
                 <span>{item.label}</span>
@@ -749,7 +752,7 @@ export default function App() {
           </div>
           <button
             onClick={signOut}
-            className="w-full rounded-md border border-neutral-800 px-3 py-2 text-left text-xs font-medium text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+            className="w-full rounded-md border border-slate-800 px-3 py-2 text-left text-xs font-medium text-rose-300/90 hover:border-rose-900/60 hover:bg-rose-950/40 hover:text-rose-200"
           >
             Sign out
           </button>
@@ -785,7 +788,7 @@ export default function App() {
                   <button
                     onClick={() => void runDiscovery()}
                     disabled={busy}
-                    className="rounded-md bg-neutral-100 px-4 py-2 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                    className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-500 disabled:opacity-50"
                   >
                     {busy ? "Searching..." : "Search New Jobs"}
                   </button>
@@ -892,8 +895,8 @@ export default function App() {
                             }
                             className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs font-bold transition ${
                               isApplied
-                                ? "border-neutral-100 bg-neutral-100 text-neutral-950"
-                                : "border-neutral-600 bg-neutral-950 text-transparent hover:border-neutral-300"
+                                ? "border-emerald-500 bg-emerald-500 text-slate-950"
+                                : "border-slate-600 bg-slate-950 text-transparent hover:border-emerald-400"
                             }`}
                           >
                             ✓
@@ -906,20 +909,30 @@ export default function App() {
                                 target="_blank"
                                 rel="noreferrer"
                                 className={`truncate text-base font-medium hover:underline ${
-                                  isApplied ? "text-neutral-500 line-through" : "text-neutral-100"
+                                  isApplied ? "text-slate-500 line-through" : "text-slate-100 hover:text-indigo-300"
                                 }`}
                               >
                                 {opp.title}
                               </a>
-                              <span className="text-sm text-neutral-400">{opp.company}</span>
+                              <span className="text-sm text-slate-400">{opp.company}</span>
                             </div>
 
-                            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-neutral-400">
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-400">
                               <span>{opp.location}</span>
                               <span>&middot;</span>
                               <span>{opp.employment_type === "internship" ? "Internship" : "Full-time"}</span>
                               <span>&middot;</span>
-                              <span className="font-mono text-neutral-200">{opp.match_score}% match</span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold ${
+                                  opp.match_score >= 70
+                                    ? "bg-emerald-500/15 text-emerald-300"
+                                    : opp.match_score >= 50
+                                      ? "bg-indigo-500/15 text-indigo-300"
+                                      : "bg-slate-800 text-slate-300"
+                                }`}
+                              >
+                                {opp.match_score}% match
+                              </span>
                               {opp.explanation?.reasons && opp.explanation.reasons.length > 0 && (
                                 <>
                                   <span>&middot;</span>
@@ -941,7 +954,7 @@ export default function App() {
                             type="button"
                             disabled={busy}
                             onClick={() => void prepareApplication(opp.opportunity_id)}
-                            className="rounded border border-neutral-600 bg-neutral-900 px-3 py-1.5 text-sm font-medium text-neutral-100 hover:bg-neutral-800 disabled:opacity-50"
+                            className="rounded border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-sm font-medium text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50"
                           >
                             Draft Q&A
                           </button>
@@ -949,7 +962,7 @@ export default function App() {
                             href={opp.canonical_url}
                             target="_blank"
                             rel="noreferrer"
-                            className="rounded border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm font-medium text-neutral-100 hover:bg-neutral-700"
+                            className="rounded border border-emerald-600/50 bg-emerald-600/20 px-3 py-1.5 text-sm font-medium text-emerald-200 hover:bg-emerald-600/30"
                           >
                             Apply &#8599;
                           </a>
@@ -1175,7 +1188,7 @@ export default function App() {
                   <button
                     onClick={() => void runApplyBatch(false)}
                     disabled={busy}
-                    className="rounded-md bg-neutral-100 px-4 py-2 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                    className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-500 disabled:opacity-50"
                   >
                     {busy ? "Working..." : "Run Auto-Apply Batch"}
                   </button>
@@ -1253,7 +1266,7 @@ export default function App() {
                         type="button"
                         disabled={busy}
                         onClick={() => void draftColdEmail(true)}
-                        className="rounded-md bg-neutral-100 px-3.5 py-1.5 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                        className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-emerald-500 disabled:opacity-50"
                       >
                         Draft &amp; Send Now
                       </button>
@@ -1325,7 +1338,7 @@ export default function App() {
                         type="button"
                         disabled={busy || !emailTo.trim()}
                         onClick={() => void sendColdEmail()}
-                        className="rounded-md bg-neutral-100 px-4 py-2 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                        className="rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-500 disabled:opacity-50"
                       >
                         Send Email{emailResumeFile ? ` (+ ${emailResumeFile.name})` : vault?.has_stored_resume ? ` (+ ${vault.resume_filename || "resume.pdf"})` : ""}
                       </button>
@@ -1458,7 +1471,9 @@ export default function App() {
                             ? "bg-amber-950 text-amber-300 border-amber-800"
                             : appItem.status === "AWAITING_APPROVAL"
                               ? "bg-sky-950 text-sky-300 border-sky-800"
-                              : "bg-neutral-800 text-neutral-200 border-neutral-700";
+                              : appItem.status === "FAILED"
+                                ? "bg-rose-950 text-rose-300 border-rose-800"
+                                : "bg-indigo-950/60 text-indigo-200 border-indigo-800/70";
                       return (
                         <div key={appItem.id} className="py-3.5">
                           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1507,7 +1522,7 @@ export default function App() {
                                     type="button"
                                     disabled={busy}
                                     onClick={() => void submitApplication(appItem.opportunity_id, false)}
-                                    className="rounded bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                                    className="rounded bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
                                   >
                                     Submit Live
                                   </button>
@@ -1593,7 +1608,7 @@ export default function App() {
                     <button
                       onClick={() => void saveVault()}
                       disabled={busy}
-                      className="rounded-md bg-neutral-100 px-4 py-1.5 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                      className="rounded-md bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-emerald-500 disabled:opacity-50"
                     >
                       Save Vault
                     </button>
@@ -1809,13 +1824,13 @@ export default function App() {
                         <div className="flex gap-2">
                           <button
                             onClick={() => void decideApproval(a.id, true)}
-                            className="rounded bg-neutral-100 px-3 py-1 text-xs font-medium text-neutral-950"
+                            className="rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500"
                           >
                             Approve
                           </button>
                           <button
                             onClick={() => void decideApproval(a.id, false)}
-                            className="rounded border border-neutral-700 px-3 py-1 text-xs text-neutral-300"
+                            className="rounded border border-rose-800/70 bg-rose-950/50 px-3 py-1 text-xs font-medium text-rose-300 hover:bg-rose-900/60"
                           >
                             Reject
                           </button>
