@@ -776,7 +776,25 @@ export default function App() {
 
         <div className="space-y-3 border-t border-neutral-800 pt-4">
           <div className="px-2 text-sm">
-            <div className="truncate font-medium text-neutral-200">{authUser?.display_name ?? "User"}</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="truncate font-medium text-neutral-200">{authUser?.display_name ?? "User"}</div>
+              <button
+                type="button"
+                title="Send 'Ruk Jaana Nahi!' to Telegram"
+                onClick={async () => {
+                  const res = await apiFetch("/api/jobscout/telegram/noon-note", { method: "POST" });
+                  const data = await res.json().catch(() => ({}));
+                  setStatusMessage(
+                    data.sent
+                      ? "Sent 'Vashmika: Ruk Jaana Nahi!' to Telegram."
+                      : `Telegram send failed: ${data.error ?? "not configured"}`
+                  );
+                }}
+                className="shrink-0 rounded border border-neutral-700 bg-neutral-800/80 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 hover:border-emerald-700 hover:bg-emerald-950/50"
+              >
+                &#10022;
+              </button>
+            </div>
             <div className="truncate text-xs text-neutral-500">{authUser?.email}</div>
             <div className="mt-1.5 flex items-center gap-1.5 text-xs text-neutral-500">
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
