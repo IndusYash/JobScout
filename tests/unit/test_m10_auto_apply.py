@@ -72,6 +72,56 @@ def test_matching_prioritizes_ai_and_includes_java_mobile():
     assert ai_res.match_score > mobile_res.match_score
 
 
+def test_matching_rejects_non_cs_and_outside_india_non_remote():
+    profile = default_mmmut_2027_profile()
+    engine = EligibilityEngine()
+
+    non_cs = _make_opp("Copywriter", "Write marketing blogs worldwide.", [])
+    assert engine.assess(profile, non_cs).eligibility_status == EligibilityStatus.INELIGIBLE
+
+    writer = _make_opp("Freelance Writer", "Content writing role.", [])
+    assert engine.assess(profile, writer).eligibility_status == EligibilityStatus.INELIGIBLE
+
+    us_only = NormalizedOpportunity(
+        canonical_url="https://jobs.example/us-only-ai",
+        content_hash="usonly123",
+        company="Acme",
+        title="AI Engineer Intern",
+        description="Python RAG LLMs for freshers",
+        location="US Only",
+        work_mode="remote",
+        source_url="https://jobs.example/us-only-ai",
+        source_type=SourceType.JOB_BOARD,
+    )
+    assert engine.assess(profile, us_only).eligibility_status == EligibilityStatus.INELIGIBLE
+
+    berlin_onsite = NormalizedOpportunity(
+        canonical_url="https://jobs.example/berlin-swe",
+        content_hash="berlin123",
+        company="Acme GmbH",
+        title="Software Engineer",
+        description="Python FastAPI fresher",
+        location="Berlin",
+        work_mode="onsite",
+        source_url="https://jobs.example/berlin-swe",
+        source_type=SourceType.JOB_BOARD,
+    )
+    assert engine.assess(profile, berlin_onsite).eligibility_status == EligibilityStatus.INELIGIBLE
+
+    worldwide_ai = NormalizedOpportunity(
+        canonical_url="https://jobs.example/global-ai",
+        content_hash="global123",
+        company="Global AI",
+        title="AI Engineer Intern",
+        description="Python RAG LLMs for freshers",
+        location="Worldwide",
+        work_mode="remote",
+        source_url="https://jobs.example/global-ai",
+        source_type=SourceType.JOB_BOARD,
+    )
+    assert engine.assess(profile, worldwide_ai).eligibility_status == EligibilityStatus.ELIGIBLE
+
+
 def test_web_search_queries_cover_all_major_sites_and_ai():
     profile = default_mmmut_2027_profile()
     queries = build_profile_search_queries(profile)

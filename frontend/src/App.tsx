@@ -1595,71 +1595,40 @@ export default function App() {
                 })()}
               </section>
 
-              {/* Application Vault & Guardrails */}
+              {/* Auto-Apply Settings & Screening Defaults */}
               {vault && (
                 <section className="space-y-5 rounded-lg border border-neutral-800 bg-neutral-900 p-6">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
-                      Application Vault &amp; Auto-Apply Guardrails
-                    </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                        Auto-Apply Settings &amp; Screening Defaults
+                      </h2>
+                      <p className="mt-1 text-xs text-neutral-400">
+                        Using profile <strong className="text-neutral-200">{vault.full_name || profile?.name || "—"}</strong>
+                        {vault.email ? ` (${vault.email})` : ""} &middot; Resume:{" "}
+                        <span className={vault.has_stored_resume ? "text-emerald-300" : "text-amber-300"}>
+                          {vault.resume_filename || (vault.has_stored_resume ? "stored" : "not uploaded")}
+                        </span>{" "}
+                        &middot;{" "}
+                        <button
+                          type="button"
+                          onClick={() => setTab("profile")}
+                          className="underline decoration-neutral-600 hover:text-neutral-100"
+                        >
+                          Edit in Profile &amp; Resume
+                        </button>
+                      </p>
+                    </div>
                     <button
                       onClick={() => void saveVault()}
                       disabled={busy}
                       className="rounded-md bg-emerald-600 px-4 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-emerald-500 disabled:opacity-50"
                     >
-                      Save Vault
+                      Save Settings
                     </button>
                   </div>
 
-                  <div className="grid gap-4 sm:grid-cols-3">
-                    <div>
-                      <label className="mb-1 block text-xs text-neutral-400">Full Name</label>
-                      <input
-                        value={vault.full_name}
-                        onChange={(e) => setVault({ ...vault, full_name: e.target.value })}
-                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-neutral-400">Email</label>
-                      <input
-                        value={vault.email}
-                        onChange={(e) => setVault({ ...vault, email: e.target.value })}
-                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-neutral-400">Phone</label>
-                      <input
-                        value={vault.phone}
-                        onChange={(e) => setVault({ ...vault, phone: e.target.value })}
-                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-neutral-400">LinkedIn URL</label>
-                      <input
-                        value={vault.linkedin_url}
-                        onChange={(e) => setVault({ ...vault, linkedin_url: e.target.value })}
-                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-neutral-400">GitHub URL</label>
-                      <input
-                        value={vault.github_url}
-                        onChange={(e) => setVault({ ...vault, github_url: e.target.value })}
-                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-neutral-400">Portfolio URL</label>
-                      <input
-                        value={vault.portfolio_url}
-                        onChange={(e) => setVault({ ...vault, portfolio_url: e.target.value })}
-                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
-                      />
-                    </div>
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <div>
                       <label className="mb-1 block text-xs text-neutral-400">Work Authorization</label>
                       <input
@@ -1689,22 +1658,6 @@ export default function App() {
                       <input
                         value={vault.notice_period}
                         onChange={(e) => setVault({ ...vault, notice_period: e.target.value })}
-                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-neutral-400">Resume Filename / Path</label>
-                      <input
-                        value={vault.resume_filename}
-                        onChange={(e) => setVault({ ...vault, resume_filename: e.target.value })}
-                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-neutral-400">Location</label>
-                      <input
-                        value={vault.location}
-                        onChange={(e) => setVault({ ...vault, location: e.target.value })}
                         className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
                       />
                     </div>

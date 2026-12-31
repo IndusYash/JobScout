@@ -30,6 +30,18 @@ _LEARN_ON_JOB_ROLE_RE = re.compile(
     r"\b(java|spring|android|ios|swift|kotlin|flutter|react native|mobile|app developer)\b",
     re.IGNORECASE,
 )
+_INDIA_LOC_RE = re.compile(
+    r"\b(india|bengaluru|bangalore|hyderabad|pune|delhi|ncr|noida|gurgaon|gurugram|mumbai|chennai|kolkata|ahmedabad|jaipur|kochi|chandigarh|indore|lucknow|gorakhpur|remote\s*[-–]?\s*india)\b",
+    re.IGNORECASE,
+)
+_RESTRICTED_REGION_RE = re.compile(
+    r"\b(us only|usa only|u\.s\. only|united states only|us-only|north america only|canada only|uk only|europe only|eu only|emea only|latam only|americas only|germany|berlin|munich|hamburg|reichartshausen|france|paris|london|uk|united kingdom|spain|italy|poland|netherlands|australia only|brazil|mexico)\b",
+    re.IGNORECASE,
+)
+_GLOBAL_REMOTE_RE = re.compile(
+    r"\b(worldwide|anywhere|global|international|apac|asia|remote\s*global|work from anywhere)\b",
+    re.IGNORECASE,
+)
 
 
 def _tokenize(text: str) -> set[str]:
@@ -155,6 +167,27 @@ class EligibilityEngine:
             reasons.append("Java/Mobile role included under learn-on-the-job CS coverage.")
         else:
             role_bonus = 0.0
+            ineligible = True
+            reasons.append(f"Role '{opp.title}' is outside the CS / AI / software engineering domain.")
+
+        # 5. Location eligibility: India (any mode) OR worldwide/APAC remote only
+        loc_text = f"{opp.location} {opp.work_mode}".strip()
+        is_india = bool(_INDIA_LOC_RE.search(loc_text))
+        is_global_remote = bool(_GLOBAL_REMOTE_RE.search(loc_text))
+        is_restricted = bool(_RESTRICTED_REGION_RE.search(loc_text))
+        is_remote = "remote" in loc_text.lower() or opp.work_mode.lower() == "remote"
+
+        if not is_india:
+            if is_restricted and not is_global_remote:
+                ineligible = True
+                reasons.append(
+                    f"Location '{opp.location}' is restricted outside India / not open to India-based remote."
+                )
+            elif opp.location.strip().lower() not in ("unspecified", "") and not (is_remote or is_global_remote):
+                ineligible = True
+                reasons.append(
+                    f"Location '{opp.location}' is outside India and not listed as remote."
+                )
 
         profile_summary = (
             f"{profile.degree} {profile.branch} {profile.graduation_year}. "
