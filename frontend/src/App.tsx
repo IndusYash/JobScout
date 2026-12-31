@@ -54,6 +54,7 @@ interface ApplicationVault {
   resume_filename: string;
   resume_text: string;
   resume_path: string;
+  has_stored_resume?: boolean;
   custom_qa: Record<string, string>;
   auto_apply_enabled: boolean;
   auto_apply_min_score: number;
@@ -298,7 +299,7 @@ export default function App() {
         );
         setTab("jobscout");
       } else {
-        setStatusMessage(`Extracted ${parsed.skills.length} skills and saved to profile.`);
+        setStatusMessage(`Extracted ${parsed.skills.length} skills, synced contact info & stored resume for Auto-Apply and Cold Email.`);
         await refreshAll();
       }
     } finally {
@@ -1220,6 +1221,19 @@ export default function App() {
                     className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
                   />
                   <div className="flex flex-wrap items-center gap-2.5">
+                    {emailResumeFile ? (
+                      <span className="rounded border border-neutral-700 bg-neutral-950 px-2 py-1 text-xs text-neutral-300">
+                        Override: {emailResumeFile.name}
+                      </span>
+                    ) : vault?.has_stored_resume ? (
+                      <span className="rounded border border-emerald-800 bg-emerald-950/60 px-2 py-1 text-xs text-emerald-300">
+                        Using stored resume: {vault.resume_filename || "resume.pdf"}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-amber-300">
+                        Upload once in Profile &amp; Resume (or pick a file here)
+                      </span>
+                    )}
                     <input
                       type="file"
                       accept=".pdf,.doc,.docx"
@@ -1313,7 +1327,7 @@ export default function App() {
                         onClick={() => void sendColdEmail()}
                         className="rounded-md bg-neutral-100 px-4 py-2 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
                       >
-                        Send Email{emailResumeFile ? ` (+ ${emailResumeFile.name})` : ""}
+                        Send Email{emailResumeFile ? ` (+ ${emailResumeFile.name})` : vault?.has_stored_resume ? ` (+ ${vault.resume_filename || "resume.pdf"})` : ""}
                       </button>
                     </div>
                   </div>

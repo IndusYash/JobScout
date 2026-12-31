@@ -1,5 +1,6 @@
 """JobScout persistence operations built on top of the framework StateStore."""
 
+import base64
 import re
 from datetime import datetime, timezone
 from typing import Any
@@ -593,6 +594,7 @@ class JobScoutStore:
             resume_filename=row.resume_filename,
             resume_text=row.resume_text,
             resume_path=row.resume_path,
+            has_stored_resume=bool(row.resume_content_b64 or row.resume_path),
             custom_qa=dict(row.custom_qa or {}),
             auto_apply_enabled=row.auto_apply_enabled,
             auto_apply_min_score=row.auto_apply_min_score,
@@ -682,6 +684,46 @@ class JobScoutStore:
         updated_qa = dict(vault.custom_qa)
         updated_qa[question.strip()] = answer.strip()
         return await self.upsert_vault(vault.model_copy(update={"custom_qa": updated_qa}))
+
+    async def save_stored_resume(
+        self,
+        user_id: str,
+        *,
+        filename: str,
+        resume_bytes: bytes | None,
+        resume_text: str,
+    ) -> ApplicationVault:
+        """Persist uploaded resume bytes (base64) and text directly in the database."""
+        await self.get_or_create_vault(user_id)
+        async with self.state_store.session_factory() as db:
+            row = (
+                await db.execute(
+                    select(ApplicationVaultORM).where(ApplicationVaultORM.user_id == user_id)
+                )
+            ).scalar_one()
+            if filename:
+                row.resume_filename = filename
+            if resume_text:
+                row.resume_text = resume_text
+            if resume_bytes:
+                row.resume_content_b64 = base64.b64encode(resume_bytes).decode("ascii")
+            row.updated_at = utc_now()
+            await db.commit()
+            return self._vault_from_orm(row)
+
+    async def get_stored_resume(self, user_id: str) -> tuple[bytes | None, str | None]:
+        """Return (resume_bytes, resume_filename) stored in Postgres/SQLite for a user."""
+        async with self.state_store.session_factory() as db:
+            row = (
+                await db.execute(
+                    select(ApplicationVaultORM).where(ApplicationVaultORM.user_id == user_id)
+                )
+            ).scalar_one_or_none()
+            if row is None or not row.resume_content_b64:
+                return None, (row.resume_filename if row and row.resume_filename else None)
+            return base64.b64decode(row.resume_content_b64.encode("ascii")), (
+                row.resume_filename or "resume.pdf"
+            )
 
     @staticmethod
     def _app_from_orm(row: JobApplicationORM) -> JobApplicationRecord:

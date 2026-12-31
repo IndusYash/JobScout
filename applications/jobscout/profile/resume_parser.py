@@ -58,6 +58,36 @@ def extract_text_from_pdf_bytes(data: bytes) -> str:
     return "\n".join(pages).strip()
 
 
+def extract_contact_info_from_resume(text: str) -> dict[str, str]:
+    """Deterministically extract email, phone, profile links, and CGPA from resume text."""
+    info: dict[str, str] = {}
+    email_m = re.search(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}", text or "")
+    if email_m:
+        info["email"] = email_m.group(0).strip()
+
+    phone_m = re.search(r"(?:\+?\d{1,3}[\s\-]?)?(?:\(?\d{3,5}\)?[\s\-]?)?\d{3,5}[\s\-]?\d{4,5}", text or "")
+    if phone_m:
+        digits = re.sub(r"\D", "", phone_m.group(0))
+        if 10 <= len(digits) <= 13:
+            info["phone"] = phone_m.group(0).strip()
+
+    li_m = re.search(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[a-zA-Z0-9_\-%]+", text or "", re.IGNORECASE)
+    if li_m:
+        url = li_m.group(0).strip()
+        info["linkedin_url"] = url if url.startswith("http") else f"https://{url}"
+
+    gh_m = re.search(r"(?:https?://)?(?:www\.)?github\.com/[a-zA-Z0-9_\-]+", text or "", re.IGNORECASE)
+    if gh_m:
+        url = gh_m.group(0).strip()
+        info["github_url"] = url if url.startswith("http") else f"https://{url}"
+
+    cgpa_m = re.search(r"(?:CGPA|GPA)\s*[:\-]?\s*(\d(?:\.\d{1,2})?)", text or "", re.IGNORECASE)
+    if cgpa_m:
+        info["cgpa"] = cgpa_m.group(1)
+
+    return info
+
+
 def _infer_target_roles(skills: list[str], experience_years: int) -> list[str]:
     lower_skills = {s.lower() for s in skills}
     roles: list[str] = []

@@ -238,6 +238,7 @@ class ApplicationVaultORM(Base):
     resume_filename: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     resume_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     resume_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    resume_content_b64: Mapped[str] = mapped_column(Text, default="", nullable=False)
     custom_qa: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
     auto_apply_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     auto_apply_min_score: Mapped[float] = mapped_column(Float, default=75.0, nullable=False)
@@ -401,6 +402,7 @@ class ApplicationVault(BaseModel):
     resume_filename: str = ""
     resume_text: str = ""
     resume_path: str = ""
+    has_stored_resume: bool = False
     custom_qa: dict[str, str] = Field(default_factory=dict)
     auto_apply_enabled: bool = False
     auto_apply_min_score: float = 75.0

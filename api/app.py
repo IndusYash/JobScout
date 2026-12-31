@@ -30,6 +30,7 @@ from applications.jobscout.models import (
     UserOpportunityStatus,
 )
 from applications.jobscout.profile.resume_parser import (
+    extract_contact_info_from_resume,
     extract_text_from_pdf_bytes,
     parse_resume_text,
 )
@@ -363,6 +364,10 @@ def create_app(
     ) -> dict[str, Any]:
         updated = profile.model_copy(update={"user_id": user_id})
         saved = await job_store.upsert_profile(updated)
+        # Keep Application Vault name in sync so users don't enter it twice
+        vault = await job_store.get_or_create_vault(user_id)
+        if updated.name and vault.full_name != updated.name:
+            await job_store.upsert_vault(vault.model_copy(update={"full_name": updated.name}))
         return saved.model_dump()
 
     @app.post("/api/jobscout/profile/parse-resume")
@@ -372,9 +377,12 @@ def create_app(
         user_id: str = Depends(get_current_user_id),
     ) -> dict[str, Any]:
         extracted_text = (resume_text or "").strip()
+        raw_bytes: bytes | None = None
+        filename = ""
         if file is not None:
             raw_bytes = await file.read()
-            if (file.filename or "").lower().endswith(".pdf"):
+            filename = file.filename or "resume.pdf"
+            if filename.lower().endswith(".pdf"):
                 try:
                     extracted_text = extract_text_from_pdf_bytes(raw_bytes)
                 except Exception as exc:
@@ -392,6 +400,24 @@ def create_app(
             raise HTTPException(status_code=400, detail="Provide resume_text or a PDF/TXT file.")
         parsed_profile = parse_resume_text(extracted_text, user_id=user_id)
         saved = await job_store.upsert_profile(parsed_profile)
+
+        # Single source of truth: auto-sync extracted contact info & resume file into Vault
+        contact = extract_contact_info_from_resume(extracted_text)
+        vault = await job_store.get_or_create_vault(user_id)
+        vault_updates: dict[str, Any] = {}
+        if parsed_profile.name and parsed_profile.name != "Candidate":
+            vault_updates["full_name"] = parsed_profile.name
+        for field in ("email", "phone", "linkedin_url", "github_url", "cgpa"):
+            if contact.get(field) and not getattr(vault, field):
+                vault_updates[field] = contact[field]
+        if vault_updates:
+            await job_store.upsert_vault(vault.model_copy(update=vault_updates))
+        await job_store.save_stored_resume(
+            user_id,
+            filename=filename or vault.resume_filename,
+            resume_bytes=raw_bytes,
+            resume_text=extracted_text,
+        )
         return saved.model_dump()
 
     @app.get("/api/jobscout/opportunities")
@@ -707,6 +733,11 @@ def create_app(
         if file is not None:
             resume_bytes = await file.read()
             resume_filename = file.filename or resume_filename or "resume.pdf"
+        else:
+            stored_bytes, stored_name = await job_store.get_stored_resume(user_id)
+            if stored_bytes:
+                resume_bytes = stored_bytes
+                resume_filename = stored_name or resume_filename or "resume.pdf"
         result = await send_smtp_email(
             to_email=recipient,
             subject=subject.strip(),

@@ -168,6 +168,15 @@ class StateStore:
                         "ADD COLUMN experience_years INTEGER NOT NULL DEFAULT 0"
                     )
                 )
+        if insp.has_table("application_vaults"):
+            vcols = {c["name"] for c in insp.get_columns("application_vaults")}
+            if "resume_content_b64" not in vcols:
+                sync_conn.execute(
+                    text(
+                        "ALTER TABLE application_vaults "
+                        "ADD COLUMN resume_content_b64 TEXT NOT NULL DEFAULT ''"
+                    )
+                )
 
     async def close(self) -> None:
         """Dispose database engine connections."""
