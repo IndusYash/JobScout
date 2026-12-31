@@ -34,6 +34,13 @@ from applications.jobscout.profile.resume_parser import (
     extract_text_from_pdf_bytes,
     parse_resume_text,
 )
+from applications.jobscout.reporting.telegram import (
+    format_application_update,
+    format_batch_summary,
+    format_discovery_summary,
+    is_telegram_configured,
+    send_telegram_message,
+)
 from applications.jobscout.store import JobScoutStore
 from applications.jobscout.workflow import build_jobscout_runtime, run_daily_discovery
 from framework.auth import (
@@ -304,7 +311,15 @@ def create_app(
             "providers": [p.model_dump() for p in gateway.health_report()],
             "auto_schedule_enabled": settings.auto_schedule_enabled,
             "discovery_interval_hours": settings.discovery_interval_hours,
+            "telegram_configured": is_telegram_configured(),
         }
+
+    @app.post("/api/jobscout/telegram/test")
+    async def telegram_test() -> dict[str, Any]:
+        return await send_telegram_message(
+            "JobScout Telegram connected! You will receive discovery summaries, auto-apply updates, and 1-2 line manual tasks here.",
+            client=http_client,
+        )
 
     @app.post("/api/benchmarks/run")
     async def run_benchmarks() -> dict[str, Any]:
@@ -489,13 +504,26 @@ def create_app(
         )
         session_id = await run_daily_discovery(runtime, user_id=user_id)
         session = await state_store.get_session(session_id)
-        after_ids = {
-            o["opportunity_id"] for o in await job_store.list_user_opportunities(user_id)
-        }
+        after_opps = await job_store.list_user_opportunities(user_id)
+        after_ids = {o["opportunity_id"] for o in after_opps}
+        newly_added_ids = after_ids - before_ids
+        if is_telegram_configured() and newly_added_ids:
+            new_funding_leads = [
+                o for o in after_opps
+                if o["opportunity_id"] in newly_added_ids and o.get("employment_type") == "funding_lead"
+            ]
+            await send_telegram_message(
+                format_discovery_summary(
+                    newly_added_count=len(newly_added_ids),
+                    total_count=len(after_ids),
+                    funding_leads=new_funding_leads,
+                ),
+                client=http_client,
+            )
         return {
             "session_id": session_id,
             "status": session.status.value if session else "UNKNOWN",
-            "newly_added_count": len(after_ids - before_ids),
+            "newly_added_count": len(newly_added_ids),
             "total_count": len(after_ids),
         }
 
@@ -568,6 +596,18 @@ def create_app(
         if saved.status == ApplicationStatus.SUBMITTED:
             await job_store.update_user_opportunity_status(
                 user_id, opportunity_id, UserOpportunityStatus.APPLIED
+            )
+        if is_telegram_configured():
+            opp = await job_store.get_opportunity_by_id(opportunity_id)
+            await send_telegram_message(
+                format_application_update(
+                    company=(opp or {}).get("company", ""),
+                    title=(opp or {}).get("title", ""),
+                    status=saved.status.value,
+                    reason=saved.requires_manual_reason,
+                    url=saved.application_url,
+                ),
+                client=http_client,
             )
         return saved.model_dump(mode="json")
 
@@ -651,8 +691,12 @@ def create_app(
                     "status": saved.status.value,
                     "adapter_used": saved.adapter_used,
                     "reason": saved.requires_manual_reason,
+                    "application_url": saved.application_url,
                 }
             )
+
+        if is_telegram_configured() and results:
+            await send_telegram_message(format_batch_summary(results), client=http_client)
 
         return {
             "processed": len(results),
@@ -755,6 +799,11 @@ def create_app(
             status="SENT" if result.get("sent") else "NEEDS_MANUAL",
             error_message=result.get("error"),
         )
+        if result.get("sent") and is_telegram_configured():
+            await send_telegram_message(
+                f"Cold email sent to {recipient}: {subject.strip()}",
+                client=http_client,
+            )
         return result
 
     # Serve built React SPA when frontend/dist exists (single-URL production mode)
