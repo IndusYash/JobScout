@@ -460,6 +460,18 @@ def create_app(
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if body.user_status == UserOpportunityStatus.APPLIED and is_telegram_configured():
+            opp = await job_store.get_opportunity_by_id(opportunity_id)
+            if opp is not None:
+                await send_telegram_message(
+                    format_application_update(
+                        company=opp["company"],
+                        title=opp["title"],
+                        status="SUBMITTED",
+                        url=opp["canonical_url"],
+                    ),
+                    client=http_client,
+                )
         return {"ok": True, "opportunity_id": opportunity_id, "user_status": body.user_status.value}
 
     @app.delete("/api/jobscout/opportunities/{opportunity_id}")
