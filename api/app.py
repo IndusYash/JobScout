@@ -324,7 +324,7 @@ def create_app(
     @app.post("/api/jobscout/telegram/noon-note")
     async def telegram_noon_note() -> dict[str, Any]:
         return await send_telegram_message(
-            "Vashmika: Ruk Jaana Nahi!",
+            "Ruk Jaana Nahi!",
             client=http_client,
         )
 

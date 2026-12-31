@@ -786,7 +786,7 @@ export default function App() {
                   const data = await res.json().catch(() => ({}));
                   setStatusMessage(
                     data.sent
-                      ? "Sent 'Vashmika: Ruk Jaana Nahi!' to Telegram."
+                      ? "Sent 'Ruk Jaana Nahi!' to Telegram."
                       : `Telegram send failed: ${data.error ?? "not configured"}`
                   );
                 }}
