@@ -1,0 +1,54 @@
+name: JobScout Autonomous Cycle
+
+on:
+  schedule:
+    # Runs every 6 hours (UTC)
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  discover-and-apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Trigger JobScout discovery and auto-apply batch
+        env:
+          JOBSCOUT_URL: ${{ secrets.JOBSCOUT_URL }}
+          JOBSCOUT_EMAIL: ${{ secrets.JOBSCOUT_EMAIL }}
+          JOBSCOUT_PASSWORD: ${{ secrets.JOBSCOUT_PASSWORD }}
+        run: |
+          if [ -z "$JOBSCOUT_URL" ]; then
+            echo "JOBSCOUT_URL secret is not set; skipping."
+            exit 0
+          fi
+
+          BASE_URL="${JOBSCOUT_URL%/}"
+
+          # 1. Wake up host
+          curl -fsS --retry 3 --retry-delay 10 "$BASE_URL/api/health" > /dev/null
+
+          # 2. Authenticate if credentials are provided
+          AUTH_HEADER=""
+          if [ -n "$JOBSCOUT_EMAIL" ] && [ -n "$JOBSCOUT_PASSWORD" ]; then
+            TOKEN=$(curl -fsS -X POST "$BASE_URL/api/auth/login" \
+              -H "Content-Type: application/json" \
+              -d "{\"email\":\"$JOBSCOUT_EMAIL\",\"password\":\"$JOBSCOUT_PASSWORD\"}" \
+              | python3 -c "import sys, json; print(json.load(sys.stdin)['token'])")
+            AUTH_HEADER="Authorization: Bearer $TOKEN"
+          fi
+
+          # 3. Run discovery
+          if [ -n "$AUTH_HEADER" ]; then
+            curl -fsS -X POST "$BASE_URL/api/jobscout/discover" -H "$AUTH_HEADER"
+            echo ""
+            curl -fsS -X POST "$BASE_URL/api/jobscout/apply-batch" \
+              -H "$AUTH_HEADER" \
+              -H "Content-Type: application/json" \
+              -d '{"dry_run": false}'
+          else
+            curl -fsS -X POST "$BASE_URL/api/jobscout/discover"
+            echo ""
+            curl -fsS -X POST "$BASE_URL/api/jobscout/apply-batch" \
+              -H "Content-Type: application/json" \
+              -d '{"dry_run": false}'
+          fi

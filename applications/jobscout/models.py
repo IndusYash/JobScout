@@ -57,6 +57,15 @@ class SourceType(str, Enum):
     RSS = "RSS"
 
 
+class ApplicationStatus(str, Enum):
+    DRAFTED = "DRAFTED"
+    AWAITING_APPROVAL = "AWAITING_APPROVAL"
+    SUBMITTED = "SUBMITTED"
+    HANDOFF_REQUIRED = "HANDOFF_REQUIRED"
+    FAILED = "FAILED"
+    SKIPPED = "SKIPPED"
+
+
 # --- SQLAlchemy ORM Models ---
 
 
@@ -201,6 +210,91 @@ class DailyDigestORM(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class ApplicationVaultORM(Base):
+    """Per-user structured fact bank, resume snapshot, and auto-apply guardrails."""
+
+    __tablename__ = "application_vaults"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_new_id)
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    full_name: Mapped[str] = mapped_column(String(150), default="", nullable=False)
+    email: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    phone: Mapped[str] = mapped_column(String(50), default="", nullable=False)
+    location: Mapped[str] = mapped_column(String(200), default="India", nullable=False)
+    linkedin_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    github_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    portfolio_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    work_authorization: Mapped[str] = mapped_column(
+        String(120), default="Authorized to work in India", nullable=False
+    )
+    needs_sponsorship: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    willing_to_relocate: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    notice_period: Mapped[str] = mapped_column(String(100), default="Immediate", nullable=False)
+    availability_date: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    expected_ctc: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    cgpa: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    resume_filename: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    resume_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    resume_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    custom_qa: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+    auto_apply_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    auto_apply_min_score: Mapped[float] = mapped_column(Float, default=75.0, nullable=False)
+    auto_apply_daily_limit: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class JobApplicationORM(Base):
+    """Persisted application draft, Q&A audit trail, and submission status."""
+
+    __tablename__ = "job_applications"
+    __table_args__ = (UniqueConstraint("user_id", "opportunity_id", name="uq_user_job_app"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_new_id)
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    opportunity_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("opportunities.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), default=ApplicationStatus.DRAFTED.value, nullable=False, index=True
+    )
+    adapter_used: Mapped[str] = mapped_column(String(64), default="generic", nullable=False)
+    application_url: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+    answers_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    cover_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    requires_manual_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    external_confirmation: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
+    )
+
+
+class ColdEmailLogORM(Base):
+    """Persisted record of cold application emails sent to recruiters."""
+
+    __tablename__ = "cold_email_logs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_new_id)
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    to_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    subject: Mapped[str] = mapped_column(String(500), nullable=False)
+    body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    resume_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="SENT", nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 # --- Pydantic Domain Schemas ---
 
 
@@ -284,3 +378,68 @@ class VerificationResult(BaseModel):
     http_status: int | None = None
     final_url: str | None = None
     reason: str
+
+
+class ApplicationVault(BaseModel):
+    """Per-user structured fact bank and auto-apply configuration."""
+
+    user_id: str = "local-default-user"
+    full_name: str = ""
+    email: str = ""
+    phone: str = ""
+    location: str = "India"
+    linkedin_url: str = ""
+    github_url: str = ""
+    portfolio_url: str = ""
+    work_authorization: str = "Authorized to work in India"
+    needs_sponsorship: str = ""
+    willing_to_relocate: bool = True
+    notice_period: str = "Immediate"
+    availability_date: str = ""
+    expected_ctc: str = ""
+    cgpa: str = ""
+    resume_filename: str = ""
+    resume_text: str = ""
+    resume_path: str = ""
+    custom_qa: dict[str, str] = Field(default_factory=dict)
+    auto_apply_enabled: bool = False
+    auto_apply_min_score: float = 75.0
+    auto_apply_daily_limit: int = 10
+
+
+class ApplicationFormField(BaseModel):
+    """Single form field extracted from a job application page or ATS schema."""
+
+    field_name: str
+    question: str
+    field_type: str = "text"  # text, textarea, email, tel, url, select, radio, checkbox, file
+    required: bool = False
+    options: list[str] = Field(default_factory=list)
+
+
+class ApplicationAnswer(BaseModel):
+    """Answer produced for a single recruiter question with provenance."""
+
+    field_name: str
+    question: str
+    answer: str = ""
+    source: str = "vault"  # vault, custom_qa, llm_grounded, resume_file, needs_user_input
+    confidence: float = 1.0
+    needs_user_input: bool = False
+
+
+class JobApplicationRecord(BaseModel):
+    """Serializable view of a prepared or submitted job application."""
+
+    id: str | None = None
+    user_id: str
+    opportunity_id: str
+    status: ApplicationStatus = ApplicationStatus.DRAFTED
+    adapter_used: str = "generic"
+    application_url: str = ""
+    answers: list[ApplicationAnswer] = Field(default_factory=list)
+    cover_note: str = ""
+    requires_manual_reason: str | None = None
+    external_confirmation: str | None = None
+    error_message: str | None = None
+    submitted_at: str | None = None

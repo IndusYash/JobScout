@@ -18,6 +18,18 @@ _FRESHER_MARKER_RE = re.compile(
     r"\b(fresher|freshers|new grad|graduate|intern|internship|entry[\s\-]?level|trainee|apprentice|0[\s\-]+to[\s\-]+1|0[\s\-]+1\s*yrs?)\b",
     re.IGNORECASE,
 )
+_AI_ROLE_RE = re.compile(
+    r"\b(ai|artificial intelligence|ml|machine learning|llm|genai|generative ai|agentic|rag|nlp|computer vision|deep learning|applied scientist|data scientist|data engineer)\b",
+    re.IGNORECASE,
+)
+_CS_GENERAL_ROLE_RE = re.compile(
+    r"\b(software|sde|swe|backend|front[\s\-]?end|full[\s\-]?stack|platform|devops|cloud|sre|systems|security|cyber|database|api|python|node|react|typescript|go|rust|c\+\+|sdet|qa|automation)\b",
+    re.IGNORECASE,
+)
+_LEARN_ON_JOB_ROLE_RE = re.compile(
+    r"\b(java|spring|android|ios|swift|kotlin|flutter|react native|mobile|app developer)\b",
+    re.IGNORECASE,
+)
 
 
 def _tokenize(text: str) -> set[str]:
@@ -123,11 +135,27 @@ class EligibilityEngine:
         if matched_pref:
             reasons.append(f"Matched preferred skills: {', '.join(matched_pref)}.")
 
-        # 4. Role alignment & semantic similarity
+        # 4. Role alignment & semantic similarity (AI prioritized, full CS + learn-on-job covered)
         role_match = any(
             any(tok in title_lower for tok in _tokenize(role) if len(tok) > 2)
             for role in profile.target_roles
         )
+        is_ai_role = bool(_AI_ROLE_RE.search(opp.title))
+        is_cs_role = bool(_CS_GENERAL_ROLE_RE.search(opp.title))
+        is_learn_on_job = bool(_LEARN_ON_JOB_ROLE_RE.search(opp.title))
+
+        if is_ai_role:
+            role_bonus = 24.0
+            reasons.append("Priority AI/ML/Data role match.")
+        elif role_match or is_cs_role:
+            role_bonus = 18.0
+            reasons.append("Core CS/engineering role match.")
+        elif is_learn_on_job:
+            role_bonus = 12.0
+            reasons.append("Java/Mobile role included under learn-on-the-job CS coverage.")
+        else:
+            role_bonus = 0.0
+
         profile_summary = (
             f"{profile.degree} {profile.branch} {profile.graduation_year}. "
             f"Skills: {', '.join(profile.skills)}. "
@@ -135,7 +163,7 @@ class EligibilityEngine:
         )
         sim = self._semantic_similarity(profile_summary, f"{opp.title}\n{opp.description[:1500]}")
 
-        score = (req_ratio * 50.0) + (min(1.0, sim * 2.0) * 30.0) + (20.0 if role_match else 0.0)
+        score = (req_ratio * 46.0) + (min(1.0, sim * 2.0) * 30.0) + role_bonus
         score = round(min(100.0, max(0.0, score)), 2)
 
         # Check for ambiguous conditions in JD
@@ -145,8 +173,10 @@ class EligibilityEngine:
 
         if ineligible:
             status = EligibilityStatus.INELIGIBLE
-        elif score >= 50.0 or (role_match and req_ratio >= 0.4):
+        elif score >= 50.0 or (is_ai_role and req_ratio >= 0.3) or ((role_match or is_cs_role) and req_ratio >= 0.4):
             status = EligibilityStatus.ELIGIBLE
+        elif is_learn_on_job:
+            status = EligibilityStatus.ELIGIBLE if score >= 38.0 else EligibilityStatus.MAYBE
         else:
             status = EligibilityStatus.MAYBE
 

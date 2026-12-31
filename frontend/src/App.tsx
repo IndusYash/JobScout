@@ -1,12 +1,63 @@
 import { useEffect, useState } from "react";
 
-type Tab = "jobscout" | "profile" | "harness";
+type Tab = "jobscout" | "applications" | "profile" | "harness";
 
 interface AuthUser {
   id: string;
   email: string;
   display_name: string;
   role: string;
+}
+
+interface ApplicationAnswer {
+  field_name: string;
+  question: string;
+  answer: string;
+  source: string;
+  confidence: number;
+  needs_user_input: boolean;
+}
+
+interface JobApplication {
+  id: string;
+  opportunity_id: string;
+  company: string;
+  title: string;
+  location: string;
+  status: string;
+  adapter_used: string;
+  application_url: string;
+  answers: ApplicationAnswer[];
+  cover_note: string;
+  requires_manual_reason: string | null;
+  external_confirmation: string | null;
+  error_message: string | null;
+  submitted_at: string | null;
+}
+
+interface ApplicationVault {
+  user_id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  location: string;
+  linkedin_url: string;
+  github_url: string;
+  portfolio_url: string;
+  work_authorization: string;
+  needs_sponsorship: string;
+  willing_to_relocate: boolean;
+  notice_period: string;
+  availability_date: string;
+  expected_ctc: string;
+  cgpa: string;
+  resume_filename: string;
+  resume_text: string;
+  resume_path: string;
+  custom_qa: Record<string, string>;
+  auto_apply_enabled: boolean;
+  auto_apply_min_score: number;
+  auto_apply_daily_limit: number;
 }
 
 interface Opportunity {
@@ -99,6 +150,25 @@ export default function App() {
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [health, setHealth] = useState<{ status: string; database_backend: string; providers: { provider: string; circuit_state: string }[] } | null>(null);
   const [sources, setSources] = useState<{ id: string; name: string; adapter_name: string }[]>([]);
+  const [applications, setApplications] = useState<JobApplication[]>([]);
+  const [appFilter, setAppFilter] = useState<"all" | "applied" | "manual" | "drafted">("all");
+  const [vault, setVault] = useState<ApplicationVault | null>(null);
+  const [qaQuestion, setQaQuestion] = useState("");
+  const [qaAnswer, setQaAnswer] = useState("");
+  const [expandedAppId, setExpandedAppId] = useState<string | null>(null);
+  const [postUrl, setPostUrl] = useState("");
+  const [postText, setPostText] = useState("");
+  const [emailTo, setEmailTo] = useState("");
+  const [emailSubject, setEmailSubject] = useState("");
+  const [emailBody, setEmailBody] = useState("");
+  const [emailSource, setEmailSource] = useState("");
+  const [emailRevisePrompt, setEmailRevisePrompt] = useState("");
+  const [emailResumeFile, setEmailResumeFile] = useState<File | null>(null);
+  const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
+  const [coldEmailHistory, setColdEmailHistory] = useState<
+    { id: string; to_email: string; subject: string; status: string; error_message: string | null; sent_at: string }[]
+  >([]);
+  const [inlineAnswers, setInlineAnswers] = useState<Record<string, string>>({});
   const [benchmarkResult, setBenchmarkResult] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -110,7 +180,7 @@ export default function App() {
 
   async function refreshAll() {
     if (!token) return;
-    const [meRes, oppsRes, digRes, profRes, sessRes, appRes, healthRes, srcRes] = await Promise.all([
+    const [meRes, oppsRes, digRes, profRes, sessRes, appRes, healthRes, srcRes, vaultRes, jobAppsRes, emailHistRes] = await Promise.all([
       apiFetch("/api/auth/me"),
       apiFetch("/api/jobscout/opportunities"),
       apiFetch("/api/jobscout/digests"),
@@ -119,6 +189,9 @@ export default function App() {
       apiFetch("/api/approvals?status=PENDING"),
       apiFetch("/api/health"),
       apiFetch("/api/jobscout/sources"),
+      apiFetch("/api/jobscout/vault"),
+      apiFetch("/api/jobscout/applications"),
+      apiFetch("/api/jobscout/cold-email/history"),
     ]);
     if (meRes.status === 401) {
       signOut();
@@ -142,6 +215,9 @@ export default function App() {
     if (appRes.ok) setApprovals(await appRes.json());
     if (healthRes.ok) setHealth(await healthRes.json());
     if (srcRes.ok) setSources(await srcRes.json());
+    if (vaultRes.ok) setVault(await vaultRes.json());
+    if (jobAppsRes.ok) setApplications(await jobAppsRes.json());
+    if (emailHistRes.ok) setColdEmailHistory(await emailHistRes.json());
   }
 
   useEffect(() => {
@@ -257,6 +333,197 @@ export default function App() {
   async function deleteJob(oppId: string) {
     await apiFetch(`/api/jobscout/opportunities/${oppId}`, { method: "DELETE" });
     await refreshAll();
+  }
+
+  async function prepareApplication(oppId: string) {
+    setBusy(true);
+    setStatusMessage("Inspecting application form & drafting Q&A answers...");
+    try {
+      const res = await apiFetch(`/api/jobscout/opportunities/${oppId}/prepare-application`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        setStatusMessage("Failed to prepare application.");
+        return;
+      }
+      const data = await res.json();
+      await refreshAll();
+      setExpandedAppId(data.opportunity_id);
+      setTab("applications");
+      setStatusMessage(`Prepared application (${data.status}, portal: ${data.adapter_used}).`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitApplication(oppId: string, dryRun: boolean) {
+    setBusy(true);
+    setStatusMessage(dryRun ? "Running dry-run submit..." : "Submitting application...");
+    try {
+      const res = await apiFetch(`/api/jobscout/opportunities/${oppId}/submit-application`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dry_run: dryRun }),
+      });
+      const data = await res.json().catch(() => ({}));
+      await refreshAll();
+      setStatusMessage(
+        res.ok
+          ? `Application status: ${data.status}${data.requires_manual_reason ? ` (${data.requires_manual_reason})` : ""}.`
+          : `Submit failed: ${data.detail ?? "unknown error"}`
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runApplyBatch(dryRun: boolean) {
+    setBusy(true);
+    setStatusMessage(dryRun ? "Preparing & dry-run applying eligible jobs..." : "Running auto-apply batch...");
+    try {
+      const res = await apiFetch("/api/jobscout/apply-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dry_run: dryRun }),
+      });
+      const data = await res.json().catch(() => ({}));
+      await refreshAll();
+      setStatusMessage(
+        `Processed ${data.processed ?? 0}: ${data.submitted ?? 0} submitted, ${data.handoff_required ?? 0} handoff, ${data.drafted_for_review ?? 0} drafted.`
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveVault() {
+    if (!vault) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch("/api/jobscout/vault", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(vault),
+      });
+      if (res.ok) {
+        setVault(await res.json());
+        setStatusMessage("Application Vault saved.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveCustomQA(question: string, answer: string) {
+    if (!question.trim() || !answer.trim()) return;
+    const res = await apiFetch("/api/jobscout/vault/qa", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: question.trim(), answer: answer.trim() }),
+    });
+    if (res.ok) {
+      setVault(await res.json());
+      setQaQuestion("");
+      setQaAnswer("");
+      setStatusMessage(`Saved Q&A for "${question.trim()}" to Vault.`);
+    }
+  }
+
+  async function draftColdEmail(sendImmediately = false) {
+    setBusy(true);
+    setStatusMessage("Extracting recruiter email & drafting message...");
+    try {
+      const res = await apiFetch("/api/jobscout/cold-email/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ post_url: postUrl.trim(), post_text: postText.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMessage(data.detail ?? "Could not draft email.");
+        return;
+      }
+      const firstEmail = (data.to_emails?.[0] ?? "") as string;
+      setEmailTo(firstEmail);
+      setEmailSubject(data.subject ?? "");
+      setEmailBody(data.body ?? "");
+      setEmailSource(data.source ?? "");
+      setSmtpConfigured(Boolean(data.smtp_configured));
+      if (!postText.trim() && data.post_text) setPostText(data.post_text);
+
+      if (sendImmediately && firstEmail) {
+        await sendColdEmailDirect(firstEmail, data.subject ?? "", data.body ?? "");
+      } else if (sendImmediately && !firstEmail) {
+        setStatusMessage("Draft ready, but no email address was found in the post. Enter 'To' before sending.");
+      } else {
+        setStatusMessage(
+          firstEmail
+            ? `Draft ready for ${firstEmail}. Review, revise with feedback, or send.`
+            : "Draft ready. No email address detected — please enter the recipient address."
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reviseColdEmail() {
+    if (!emailRevisePrompt.trim()) return;
+    setBusy(true);
+    setStatusMessage("Updating email draft from your feedback...");
+    try {
+      const res = await apiFetch("/api/jobscout/cold-email/revise", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subject: emailSubject,
+          body: emailBody,
+          instruction: emailRevisePrompt.trim(),
+          post_text: postText,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMessage(data.detail ?? "Failed to revise email.");
+        return;
+      }
+      setEmailSubject(data.subject ?? emailSubject);
+      setEmailBody(data.body ?? emailBody);
+      setEmailSource(data.source ?? "revised");
+      setEmailRevisePrompt("");
+      setStatusMessage("Email draft updated.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendColdEmailDirect(toAddr: string, subj: string, bodyText: string) {
+    const form = new FormData();
+    form.append("to_email", toAddr.trim());
+    form.append("subject", subj.trim());
+    form.append("body", bodyText.trim());
+    if (emailResumeFile) form.append("file", emailResumeFile);
+
+    const res = await apiFetch("/api/jobscout/cold-email/send", { method: "POST", body: form });
+    const data = await res.json().catch(() => ({}));
+    await refreshAll();
+    if (data.sent) {
+      setStatusMessage(`Email sent to ${data.to_email}${data.attached_resume ? ` (attached: ${data.attached_resume})` : ""}.`);
+    } else if (data.error === "smtp_not_configured") {
+      setSmtpConfigured(false);
+      setStatusMessage("SMTP not configured in .env (SMTP_HOST, SMTP_USER, SMTP_PASSWORD). Use 'Open in Mail App' or add SMTP credentials.");
+    } else {
+      setStatusMessage(`Send failed: ${data.error ?? data.detail ?? "unknown error"}`);
+    }
+  }
+
+  async function sendColdEmail() {
+    setBusy(true);
+    try {
+      await sendColdEmailDirect(emailTo, emailSubject, emailBody);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveProfile(andRunSearch = false) {
@@ -407,6 +674,9 @@ export default function App() {
   }
 
   const appliedCount = opportunities.filter((o) => o.user_status === "APPLIED").length;
+  const manualActionCount = applications.filter((a) =>
+    ["HANDOFF_REQUIRED", "AWAITING_APPROVAL", "FAILED"].includes(a.status)
+  ).length;
   const filteredOpps = opportunities.filter((o) => {
     if (filter === "eligible" && o.eligibility_status === "INELIGIBLE") return false;
     if (filter === "verified" && (o.verification_status !== "VERIFIED_OPEN" || o.eligibility_status === "INELIGIBLE")) return false;
@@ -429,9 +699,15 @@ export default function App() {
           </div>
           <nav className="space-y-1">
             {[
-              { id: "jobscout" as Tab, label: "Jobs Inbox", count: opportunities.length },
-              { id: "profile" as Tab, label: "Profile & Resume" },
-              { id: "harness" as Tab, label: "Harness Runtime" },
+              { id: "jobscout" as Tab, label: "Jobs Inbox", count: opportunities.length, alertCount: 0 },
+              {
+                id: "applications" as Tab,
+                label: "Applications & Vault",
+                count: applications.length,
+                alertCount: manualActionCount,
+              },
+              { id: "profile" as Tab, label: "Profile & Resume", alertCount: 0 },
+              { id: "harness" as Tab, label: "Harness Runtime", alertCount: 0 },
             ].map((item) => (
               <button
                 key={item.id}
@@ -443,9 +719,19 @@ export default function App() {
                 }`}
               >
                 <span>{item.label}</span>
-                {item.count !== undefined && (
-                  <span className="font-mono text-xs text-neutral-500">{item.count}</span>
-                )}
+                <span className="flex items-center gap-1.5">
+                  {item.alertCount > 0 && (
+                    <span
+                      title={`${item.alertCount} need manual action`}
+                      className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-300"
+                    >
+                      {item.alertCount}!
+                    </span>
+                  )}
+                  {item.count !== undefined && (
+                    <span className="font-mono text-xs text-neutral-500">{item.count}</span>
+                  )}
+                </span>
               </button>
             ))}
           </nav>
@@ -650,6 +936,14 @@ export default function App() {
                         </div>
 
                         <div className="flex shrink-0 items-center gap-2.5">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void prepareApplication(opp.opportunity_id)}
+                            className="rounded border border-neutral-600 bg-neutral-900 px-3 py-1.5 text-sm font-medium text-neutral-100 hover:bg-neutral-800 disabled:opacity-50"
+                          >
+                            Draft Q&A
+                          </button>
                           <a
                             href={opp.canonical_url}
                             target="_blank"
@@ -857,6 +1151,607 @@ export default function App() {
                   </div>
                 </section>
               </div>
+            </div>
+          )}
+
+          {tab === "applications" && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-neutral-800 pb-5">
+                <div>
+                  <h1 className="text-2xl font-semibold text-neutral-100">Applications &amp; Vault</h1>
+                  <p className="mt-1 text-sm text-neutral-400">
+                    Review drafted Q&amp;A answers, handle login/CAPTCHA handoffs, and configure auto-apply guardrails.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    onClick={() => void runApplyBatch(true)}
+                    disabled={busy}
+                    className="rounded-md border border-neutral-700 bg-neutral-900 px-3.5 py-2 text-sm font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    Dry-Run Batch
+                  </button>
+                  <button
+                    onClick={() => void runApplyBatch(false)}
+                    disabled={busy}
+                    className="rounded-md bg-neutral-100 px-4 py-2 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                  >
+                    {busy ? "Working..." : "Run Auto-Apply Batch"}
+                  </button>
+                </div>
+              </div>
+
+              {statusMessage && (
+                <div className="rounded-md border border-neutral-800 bg-neutral-900 px-4 py-2.5 text-sm text-neutral-200">
+                  {statusMessage}
+                </div>
+              )}
+
+              {/* Cold Email from LinkedIn / Hiring Post */}
+              <section className="space-y-4 rounded-lg border border-neutral-800 bg-neutral-900 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                      Cold Email from Hiring Post
+                    </h2>
+                    <p className="mt-0.5 text-xs text-neutral-500">
+                      Paste a LinkedIn post link or text mentioning a recruiter email. Draft, reply to tweak, or send directly with your resume.
+                    </p>
+                  </div>
+                  {smtpConfigured !== null && (
+                    <span className={`rounded border px-2 py-0.5 font-mono text-[11px] ${smtpConfigured ? "border-emerald-800 bg-emerald-950 text-emerald-300" : "border-amber-800 bg-amber-950 text-amber-300"}`}>
+                      {smtpConfigured ? "SMTP READY" : "SMTP NOT SET"}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid gap-3">
+                  <input
+                    placeholder="Optional LinkedIn / post URL (if gated, paste text below)"
+                    value={postUrl}
+                    onChange={(e) => setPostUrl(e.target.value)}
+                    className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                  />
+                  <textarea
+                    rows={3}
+                    placeholder="Paste the hiring post text here (e.g. We are hiring an AI Engineer intern! Send your resume to hiring@company.com...)"
+                    value={postText}
+                    onChange={(e) => setPostText(e.target.value)}
+                    className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                  />
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx"
+                      onChange={(e) => setEmailResumeFile(e.target.files?.[0] ?? null)}
+                      className="text-xs text-neutral-400 file:mr-2 file:rounded file:border file:border-neutral-700 file:bg-neutral-800 file:px-2.5 file:py-1 file:text-xs file:text-neutral-200"
+                    />
+                    <div className="ml-auto flex gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void draftColdEmail(false)}
+                        className="rounded-md border border-neutral-700 bg-neutral-800 px-3.5 py-1.5 text-sm font-medium text-neutral-100 hover:bg-neutral-700 disabled:opacity-50"
+                      >
+                        Draft Email
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void draftColdEmail(true)}
+                        className="rounded-md bg-neutral-100 px-3.5 py-1.5 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                      >
+                        Draft &amp; Send Now
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {(emailSubject || emailBody || emailTo) && (
+                  <div className="space-y-3 border-t border-neutral-800 pt-4">
+                    <div className="flex items-center justify-between text-xs text-neutral-500">
+                      <span className="font-semibold uppercase tracking-wide text-neutral-400">Draft Preview (editable)</span>
+                      {emailSource && <span className="font-mono">{emailSource}</span>}
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <input
+                        placeholder="To email (recruiter@company.com)"
+                        value={emailTo}
+                        onChange={(e) => setEmailTo(e.target.value)}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                      <input
+                        placeholder="Subject"
+                        value={emailSubject}
+                        onChange={(e) => setEmailSubject(e.target.value)}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <textarea
+                      rows={6}
+                      value={emailBody}
+                      onChange={(e) => setEmailBody(e.target.value)}
+                      className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                    />
+
+                    {/* Conversational Revision Box */}
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        placeholder="Reply to update draft (e.g. 'make it shorter, highlight FinChat & LangGraph, more confident tone')"
+                        value={emailRevisePrompt}
+                        onChange={(e) => setEmailRevisePrompt(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !busy) {
+                            e.preventDefault();
+                            void reviseColdEmail();
+                          }
+                        }}
+                        className="min-w-[260px] flex-1 rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy || !emailRevisePrompt.trim()}
+                        onClick={() => void reviseColdEmail()}
+                        className="rounded-md border border-neutral-600 bg-neutral-800 px-3.5 py-2 text-sm font-medium text-neutral-100 hover:bg-neutral-700 disabled:opacity-50"
+                      >
+                        Update Draft
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {emailTo && (
+                        <a
+                          href={`mailto:${encodeURIComponent(emailTo)}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`}
+                          className="rounded-md border border-neutral-700 bg-neutral-950 px-3.5 py-2 text-sm font-medium text-neutral-200 hover:bg-neutral-800"
+                        >
+                          Open in Mail App &#8599;
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy || !emailTo.trim()}
+                        onClick={() => void sendColdEmail()}
+                        className="rounded-md bg-neutral-100 px-4 py-2 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                      >
+                        Send Email{emailResumeFile ? ` (+ ${emailResumeFile.name})` : ""}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {coldEmailHistory.length > 0 && (
+                  <div className="border-t border-neutral-800 pt-3">
+                    <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                      Recent Cold Emails ({coldEmailHistory.length})
+                    </div>
+                    <div className="divide-y divide-neutral-800 rounded-md border border-neutral-800 bg-neutral-950 px-3">
+                      {coldEmailHistory.slice(0, 6).map((em) => (
+                        <div key={em.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+                          <div className="min-w-0 truncate">
+                            <span className="font-mono text-neutral-200">{em.to_email}</span>
+                            <span className="mx-2 text-neutral-600">&middot;</span>
+                            <span className="text-neutral-400">{em.subject}</span>
+                          </div>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                              em.status === "SENT"
+                                ? "border-emerald-800 bg-emerald-950 text-emerald-300"
+                                : "border-amber-800 bg-amber-950 text-amber-300"
+                            }`}
+                          >
+                            {em.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Summary KPIs: Applied vs Needs Manual Intervention */}
+              {(() => {
+                const submittedApps = applications.filter((a) => a.status === "SUBMITTED");
+                const manualApps = applications.filter((a) =>
+                  ["HANDOFF_REQUIRED", "AWAITING_APPROVAL", "FAILED"].includes(a.status)
+                );
+                const draftedApps = applications.filter((a) => a.status === "DRAFTED");
+                return (
+                  <div className="grid gap-3 sm:grid-cols-4">
+                    <button
+                      type="button"
+                      onClick={() => setAppFilter("applied")}
+                      className="rounded-lg border border-emerald-900/70 bg-emerald-950/30 p-4 text-left hover:border-emerald-700"
+                    >
+                      <div className="text-xs font-medium uppercase tracking-wide text-emerald-400">Applied</div>
+                      <div className="mt-1 font-mono text-2xl font-semibold text-emerald-200">{submittedApps.length}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAppFilter("manual")}
+                      className="rounded-lg border border-amber-900/70 bg-amber-950/30 p-4 text-left hover:border-amber-700"
+                    >
+                      <div className="text-xs font-medium uppercase tracking-wide text-amber-400">Needs Manual Action</div>
+                      <div className="mt-1 font-mono text-2xl font-semibold text-amber-200">{manualApps.length}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAppFilter("drafted")}
+                      className="rounded-lg border border-neutral-800 bg-neutral-900 p-4 text-left hover:border-neutral-600"
+                    >
+                      <div className="text-xs font-medium uppercase tracking-wide text-neutral-400">Drafted</div>
+                      <div className="mt-1 font-mono text-2xl font-semibold text-neutral-100">{draftedApps.length}</div>
+                    </button>
+                    <div className="rounded-lg border border-neutral-800 bg-neutral-900 p-4">
+                      <div className="text-xs font-medium uppercase tracking-wide text-neutral-400">Database</div>
+                      <div className="mt-2 font-mono text-sm font-semibold uppercase text-neutral-200">
+                        {health?.database_backend ?? "connecting"}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Drafted & Submitted Applications */}
+              <section className="rounded-lg border border-neutral-800 bg-neutral-900 p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                    Applications ({applications.length})
+                  </h2>
+                  <div className="inline-flex rounded-md border border-neutral-800 bg-neutral-950 p-0.5 text-xs">
+                    {([
+                      ["all", "All"],
+                      ["applied", "Applied"],
+                      ["manual", "Manual Action"],
+                      ["drafted", "Drafted"],
+                    ] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setAppFilter(key)}
+                        className={`rounded px-2.5 py-1 font-medium ${
+                          appFilter === key ? "bg-neutral-800 text-neutral-100" : "text-neutral-400 hover:text-neutral-200"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {(() => {
+                  const visibleApps = applications.filter((a) => {
+                    if (appFilter === "applied") return a.status === "SUBMITTED";
+                    if (appFilter === "manual") return ["HANDOFF_REQUIRED", "AWAITING_APPROVAL", "FAILED"].includes(a.status);
+                    if (appFilter === "drafted") return a.status === "DRAFTED";
+                    return true;
+                  });
+                  if (visibleApps.length === 0) {
+                    return (
+                      <p className="text-sm text-neutral-400">
+                        {applications.length === 0
+                          ? 'No applications drafted yet. Click "Draft Q&A" on any job in Jobs Inbox or run a Dry-Run Batch.'
+                          : "No applications match this filter."}
+                      </p>
+                    );
+                  }
+                  return (
+                  <div className="divide-y divide-neutral-800">
+                    {visibleApps.map((appItem) => {
+                      const isOpen = expandedAppId === appItem.opportunity_id;
+                      const badgeClass =
+                        appItem.status === "SUBMITTED"
+                          ? "bg-emerald-950 text-emerald-300 border-emerald-800"
+                          : appItem.status === "HANDOFF_REQUIRED"
+                            ? "bg-amber-950 text-amber-300 border-amber-800"
+                            : appItem.status === "AWAITING_APPROVAL"
+                              ? "bg-sky-950 text-sky-300 border-sky-800"
+                              : "bg-neutral-800 text-neutral-200 border-neutral-700";
+                      return (
+                        <div key={appItem.id} className="py-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-medium text-neutral-100">{appItem.title}</span>
+                                <span className="text-sm text-neutral-400">{appItem.company}</span>
+                                <span className={`rounded border px-2 py-0.5 font-mono text-[11px] ${badgeClass}`}>
+                                  {appItem.status}
+                                </span>
+                                <span className="font-mono text-xs text-neutral-500">{appItem.adapter_used}</span>
+                              </div>
+                              {appItem.requires_manual_reason && (
+                                <p className="mt-1 text-xs text-amber-300">
+                                  Reason: {appItem.requires_manual_reason}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedAppId(isOpen ? null : appItem.opportunity_id)}
+                                className="rounded border border-neutral-700 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-800"
+                              >
+                                {isOpen ? "Hide Q&A" : `Review Q&A (${appItem.answers.length})`}
+                              </button>
+                              <a
+                                href={appItem.application_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="rounded border border-neutral-700 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-800"
+                              >
+                                Open &#8599;
+                              </a>
+                              {appItem.status !== "SUBMITTED" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void submitApplication(appItem.opportunity_id, true)}
+                                    className="rounded border border-neutral-600 px-2.5 py-1 text-xs text-neutral-200 hover:bg-neutral-800 disabled:opacity-50"
+                                  >
+                                    Dry-Run Submit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void submitApplication(appItem.opportunity_id, false)}
+                                    className="rounded bg-neutral-100 px-2.5 py-1 text-xs font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                                  >
+                                    Submit Live
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {isOpen && (
+                            <div className="mt-3 space-y-3 rounded-md border border-neutral-800 bg-neutral-950 p-4 text-sm">
+                              {appItem.cover_note && (
+                                <div>
+                                  <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                                    Drafted Cover Note
+                                  </div>
+                                  <p className="text-neutral-200">{appItem.cover_note}</p>
+                                </div>
+                              )}
+                              <div>
+                                <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">
+                                  Form Fields &amp; Answers
+                                </div>
+                                <div className="space-y-2">
+                                  {appItem.answers.map((ans, idx) => (
+                                    <div key={idx} className="rounded border border-neutral-800 bg-neutral-900 p-2.5">
+                                      <div className="flex items-center justify-between gap-2 text-xs">
+                                        <span className="font-medium text-neutral-200">{ans.question}</span>
+                                        <span className={`font-mono ${ans.needs_user_input ? "text-amber-400" : "text-neutral-500"}`}>
+                                          {ans.source}
+                                        </span>
+                                      </div>
+                                      <p className="mt-1 text-sm text-neutral-300">
+                                        {ans.answer || "(Needs your answer — save it below so future apps auto-fill it)"}
+                                      </p>
+                                      {ans.needs_user_input && (
+                                        <div className="mt-2 flex gap-2">
+                                          <input
+                                            placeholder={`Answer for "${ans.question}"`}
+                                            value={inlineAnswers[`${appItem.id}:${ans.field_name}`] ?? ""}
+                                            onChange={(e) =>
+                                              setInlineAnswers({
+                                                ...inlineAnswers,
+                                                [`${appItem.id}:${ans.field_name}`]: e.target.value,
+                                              })
+                                            }
+                                            className="flex-1 rounded border border-neutral-700 bg-neutral-950 px-2.5 py-1 text-xs text-neutral-100"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              const val = (inlineAnswers[`${appItem.id}:${ans.field_name}`] ?? "").trim();
+                                              if (!val) return;
+                                              await saveCustomQA(ans.question, val);
+                                              await prepareApplication(appItem.opportunity_id);
+                                            }}
+                                            className="rounded border border-amber-700 bg-amber-950/60 px-2.5 py-1 text-xs font-medium text-amber-200 hover:bg-amber-900/60"
+                                          >
+                                            Save &amp; Re-draft
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  );
+                })()}
+              </section>
+
+              {/* Application Vault & Guardrails */}
+              {vault && (
+                <section className="space-y-5 rounded-lg border border-neutral-800 bg-neutral-900 p-6">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                      Application Vault &amp; Auto-Apply Guardrails
+                    </h2>
+                    <button
+                      onClick={() => void saveVault()}
+                      disabled={busy}
+                      className="rounded-md bg-neutral-100 px-4 py-1.5 text-sm font-medium text-neutral-950 hover:bg-white disabled:opacity-50"
+                    >
+                      Save Vault
+                    </button>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Full Name</label>
+                      <input
+                        value={vault.full_name}
+                        onChange={(e) => setVault({ ...vault, full_name: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Email</label>
+                      <input
+                        value={vault.email}
+                        onChange={(e) => setVault({ ...vault, email: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Phone</label>
+                      <input
+                        value={vault.phone}
+                        onChange={(e) => setVault({ ...vault, phone: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">LinkedIn URL</label>
+                      <input
+                        value={vault.linkedin_url}
+                        onChange={(e) => setVault({ ...vault, linkedin_url: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">GitHub URL</label>
+                      <input
+                        value={vault.github_url}
+                        onChange={(e) => setVault({ ...vault, github_url: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Portfolio URL</label>
+                      <input
+                        value={vault.portfolio_url}
+                        onChange={(e) => setVault({ ...vault, portfolio_url: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Work Authorization</label>
+                      <input
+                        value={vault.work_authorization}
+                        onChange={(e) => setVault({ ...vault, work_authorization: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Expected CTC / Stipend</label>
+                      <input
+                        value={vault.expected_ctc}
+                        onChange={(e) => setVault({ ...vault, expected_ctc: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">CGPA</label>
+                      <input
+                        value={vault.cgpa}
+                        onChange={(e) => setVault({ ...vault, cgpa: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Notice Period</label>
+                      <input
+                        value={vault.notice_period}
+                        onChange={(e) => setVault({ ...vault, notice_period: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Resume Filename / Path</label>
+                      <input
+                        value={vault.resume_filename}
+                        onChange={(e) => setVault({ ...vault, resume_filename: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Location</label>
+                      <input
+                        value={vault.location}
+                        onChange={(e) => setVault({ ...vault, location: e.target.value })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 border-t border-neutral-800 pt-4 sm:grid-cols-3">
+                    <label className="flex items-center gap-2.5 text-sm text-neutral-200">
+                      <input
+                        type="checkbox"
+                        checked={vault.auto_apply_enabled}
+                        onChange={(e) => setVault({ ...vault, auto_apply_enabled: e.target.checked })}
+                      />
+                      Enable Auto-Apply (guarded)
+                    </label>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Min Match Score (%)</label>
+                      <input
+                        type="number"
+                        value={vault.auto_apply_min_score}
+                        onChange={(e) => setVault({ ...vault, auto_apply_min_score: Number(e.target.value) })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-1.5 text-sm text-neutral-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-neutral-400">Daily Apply Limit</label>
+                      <input
+                        type="number"
+                        value={vault.auto_apply_daily_limit}
+                        onChange={(e) => setVault({ ...vault, auto_apply_daily_limit: Number(e.target.value) })}
+                        className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-1.5 text-sm text-neutral-100"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Custom Q&A Bank */}
+                  <div className="space-y-3 border-t border-neutral-800 pt-4">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">
+                      Saved Custom Q&amp;A Pairs ({Object.keys(vault.custom_qa ?? {}).length})
+                    </h3>
+                    <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                      <input
+                        placeholder="Question keyword (e.g. preferred shift)"
+                        value={qaQuestion}
+                        onChange={(e) => setQaQuestion(e.target.value)}
+                        className="rounded-md border border-neutral-700 bg-neutral-950 px-3 py-1.5 text-sm text-neutral-100"
+                      />
+                      <input
+                        placeholder="Your reusable answer"
+                        value={qaAnswer}
+                        onChange={(e) => setQaAnswer(e.target.value)}
+                        className="rounded-md border border-neutral-700 bg-neutral-950 px-3 py-1.5 text-sm text-neutral-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void saveCustomQA(qaQuestion, qaAnswer)}
+                        className="rounded-md border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm font-medium text-neutral-100 hover:bg-neutral-700"
+                      >
+                        Add Q&amp;A
+                      </button>
+                    </div>
+                    {Object.entries(vault.custom_qa ?? {}).length > 0 && (
+                      <div className="divide-y divide-neutral-800 rounded-md border border-neutral-800 bg-neutral-950 px-3">
+                        {Object.entries(vault.custom_qa).map(([q, a]) => (
+                          <div key={q} className="flex items-center justify-between gap-4 py-2 text-sm">
+                            <span className="font-medium text-neutral-300">{q}</span>
+                            <span className="text-neutral-400">{a}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
             </div>
           )}
 

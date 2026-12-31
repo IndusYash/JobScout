@@ -7,11 +7,18 @@ from typing import Any
 from sqlalchemy import func, select
 
 from applications.jobscout.models import (
+    ApplicationAnswer,
+    ApplicationStatus,
+    ApplicationVault,
+    ApplicationVaultORM,
     CandidateProfile,
     CandidateProfileORM,
+    ColdEmailLogORM,
     DailyDigestORM,
     DiscoverySourceORM,
     EligibilityAssessment,
+    JobApplicationORM,
+    JobApplicationRecord,
     NormalizedOpportunity,
     OpportunityORM,
     OpportunitySourceORM,
@@ -541,6 +548,308 @@ class JobScoutStore:
                     "still_open_count": r.still_open_count,
                     "summary_markdown": r.summary_markdown,
                     "created_at": r.created_at.isoformat(),
+                }
+                for r in rows
+            ]
+
+    # --- Application Vault & Autonomous Applying Persistence ---
+
+    async def get_opportunity_by_id(self, opportunity_id: str) -> dict[str, Any] | None:
+        """Fetch a canonical opportunity record including its description."""
+        async with self.state_store.session_factory() as db:
+            row = await db.get(OpportunityORM, opportunity_id)
+            if row is None:
+                return None
+            return {
+                "opportunity_id": row.id,
+                "canonical_url": row.canonical_url,
+                "company": row.company,
+                "title": row.title,
+                "description": row.description,
+                "location": row.location,
+                "work_mode": row.work_mode,
+                "employment_type": row.employment_type,
+                "verification_status": row.verification_status,
+            }
+
+    @staticmethod
+    def _vault_from_orm(row: ApplicationVaultORM) -> ApplicationVault:
+        return ApplicationVault(
+            user_id=row.user_id,
+            full_name=row.full_name,
+            email=row.email,
+            phone=row.phone,
+            location=row.location,
+            linkedin_url=row.linkedin_url,
+            github_url=row.github_url,
+            portfolio_url=row.portfolio_url,
+            work_authorization=row.work_authorization,
+            needs_sponsorship=row.needs_sponsorship,
+            willing_to_relocate=row.willing_to_relocate,
+            notice_period=row.notice_period,
+            availability_date=row.availability_date,
+            expected_ctc=row.expected_ctc,
+            cgpa=row.cgpa,
+            resume_filename=row.resume_filename,
+            resume_text=row.resume_text,
+            resume_path=row.resume_path,
+            custom_qa=dict(row.custom_qa or {}),
+            auto_apply_enabled=row.auto_apply_enabled,
+            auto_apply_min_score=row.auto_apply_min_score,
+            auto_apply_daily_limit=row.auto_apply_daily_limit,
+        )
+
+    async def get_or_create_vault(self, user_id: str) -> ApplicationVault:
+        """Fetch a user's application vault, creating an empty default if absent."""
+        async with self.state_store.session_factory() as db:
+            row = (
+                await db.execute(
+                    select(ApplicationVaultORM).where(ApplicationVaultORM.user_id == user_id)
+                )
+            ).scalar_one_or_none()
+            if row is not None:
+                return self._vault_from_orm(row)
+        default_vault = ApplicationVault(user_id=user_id)
+        return await self.upsert_vault(default_vault)
+
+    async def upsert_vault(self, vault: ApplicationVault) -> ApplicationVault:
+        """Create or update a user's application vault."""
+        async with self.state_store.session_factory() as db:
+            row = (
+                await db.execute(
+                    select(ApplicationVaultORM).where(
+                        ApplicationVaultORM.user_id == vault.user_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                row = ApplicationVaultORM(
+                    user_id=vault.user_id,
+                    full_name=vault.full_name,
+                    email=vault.email,
+                    phone=vault.phone,
+                    location=vault.location,
+                    linkedin_url=vault.linkedin_url,
+                    github_url=vault.github_url,
+                    portfolio_url=vault.portfolio_url,
+                    work_authorization=vault.work_authorization,
+                    needs_sponsorship=vault.needs_sponsorship,
+                    willing_to_relocate=vault.willing_to_relocate,
+                    notice_period=vault.notice_period,
+                    availability_date=vault.availability_date,
+                    expected_ctc=vault.expected_ctc,
+                    cgpa=vault.cgpa,
+                    resume_filename=vault.resume_filename,
+                    resume_text=vault.resume_text,
+                    resume_path=vault.resume_path,
+                    custom_qa=vault.custom_qa,
+                    auto_apply_enabled=vault.auto_apply_enabled,
+                    auto_apply_min_score=vault.auto_apply_min_score,
+                    auto_apply_daily_limit=vault.auto_apply_daily_limit,
+                )
+                db.add(row)
+            else:
+                row.full_name = vault.full_name
+                row.email = vault.email
+                row.phone = vault.phone
+                row.location = vault.location
+                row.linkedin_url = vault.linkedin_url
+                row.github_url = vault.github_url
+                row.portfolio_url = vault.portfolio_url
+                row.work_authorization = vault.work_authorization
+                row.needs_sponsorship = vault.needs_sponsorship
+                row.willing_to_relocate = vault.willing_to_relocate
+                row.notice_period = vault.notice_period
+                row.availability_date = vault.availability_date
+                row.expected_ctc = vault.expected_ctc
+                row.cgpa = vault.cgpa
+                row.resume_filename = vault.resume_filename
+                row.resume_text = vault.resume_text
+                row.resume_path = vault.resume_path
+                row.custom_qa = vault.custom_qa
+                row.auto_apply_enabled = vault.auto_apply_enabled
+                row.auto_apply_min_score = vault.auto_apply_min_score
+                row.auto_apply_daily_limit = vault.auto_apply_daily_limit
+                row.updated_at = utc_now()
+            await db.commit()
+            return vault
+
+    async def save_custom_qa(
+        self, user_id: str, question: str, answer: str
+    ) -> ApplicationVault:
+        """Persist a reusable recruiter question/answer pair in the user's vault."""
+        vault = await self.get_or_create_vault(user_id)
+        updated_qa = dict(vault.custom_qa)
+        updated_qa[question.strip()] = answer.strip()
+        return await self.upsert_vault(vault.model_copy(update={"custom_qa": updated_qa}))
+
+    @staticmethod
+    def _app_from_orm(row: JobApplicationORM) -> JobApplicationRecord:
+        return JobApplicationRecord(
+            id=row.id,
+            user_id=row.user_id,
+            opportunity_id=row.opportunity_id,
+            status=ApplicationStatus(row.status),
+            adapter_used=row.adapter_used,
+            application_url=row.application_url,
+            answers=[ApplicationAnswer.model_validate(a) for a in (row.answers_json or [])],
+            cover_note=row.cover_note,
+            requires_manual_reason=row.requires_manual_reason,
+            external_confirmation=row.external_confirmation,
+            error_message=row.error_message,
+            submitted_at=row.submitted_at.isoformat() if row.submitted_at else None,
+        )
+
+    async def upsert_application(self, app_rec: JobApplicationRecord) -> JobApplicationRecord:
+        """Create or update a user's application draft or submission record."""
+        async with self.state_store.session_factory() as db:
+            row = (
+                await db.execute(
+                    select(JobApplicationORM).where(
+                        JobApplicationORM.user_id == app_rec.user_id,
+                        JobApplicationORM.opportunity_id == app_rec.opportunity_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            answers_dump = [a.model_dump(mode="json") for a in app_rec.answers]
+            if row is None:
+                row = JobApplicationORM(
+                    user_id=app_rec.user_id,
+                    opportunity_id=app_rec.opportunity_id,
+                    status=app_rec.status.value,
+                    adapter_used=app_rec.adapter_used,
+                    application_url=app_rec.application_url,
+                    answers_json=answers_dump,
+                    cover_note=app_rec.cover_note,
+                    requires_manual_reason=app_rec.requires_manual_reason,
+                    external_confirmation=app_rec.external_confirmation,
+                    error_message=app_rec.error_message,
+                    submitted_at=utc_now()
+                    if app_rec.status == ApplicationStatus.SUBMITTED
+                    else None,
+                )
+                db.add(row)
+                await db.flush()
+            else:
+                row.status = app_rec.status.value
+                row.adapter_used = app_rec.adapter_used
+                row.application_url = app_rec.application_url
+                row.answers_json = answers_dump
+                row.cover_note = app_rec.cover_note
+                row.requires_manual_reason = app_rec.requires_manual_reason
+                row.external_confirmation = app_rec.external_confirmation
+                row.error_message = app_rec.error_message
+                if app_rec.status == ApplicationStatus.SUBMITTED and row.submitted_at is None:
+                    row.submitted_at = utc_now()
+                row.updated_at = utc_now()
+            await db.commit()
+            return self._app_from_orm(row)
+
+    async def get_application(
+        self, user_id: str, opportunity_id: str
+    ) -> JobApplicationRecord | None:
+        """Fetch an application record for a given user and opportunity."""
+        async with self.state_store.session_factory() as db:
+            row = (
+                await db.execute(
+                    select(JobApplicationORM).where(
+                        JobApplicationORM.user_id == user_id,
+                        JobApplicationORM.opportunity_id == opportunity_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            return self._app_from_orm(row) if row is not None else None
+
+    async def list_applications(self, user_id: str) -> list[dict[str, Any]]:
+        """List all drafted/submitted applications for a user with company and title."""
+        async with self.state_store.session_factory() as db:
+            stmt = (
+                select(JobApplicationORM, OpportunityORM)
+                .join(OpportunityORM, JobApplicationORM.opportunity_id == OpportunityORM.id)
+                .where(JobApplicationORM.user_id == user_id)
+                .order_by(JobApplicationORM.updated_at.desc())
+            )
+            rows = (await db.execute(stmt)).all()
+            return [
+                {
+                    **self._app_from_orm(app_row).model_dump(mode="json"),
+                    "company": opp_row.company,
+                    "title": opp_row.title,
+                    "location": opp_row.location,
+                }
+                for app_row, opp_row in rows
+            ]
+
+    async def count_submitted_today(self, user_id: str) -> int:
+        """Count how many applications were submitted by this user in the current UTC day."""
+        today_start = datetime.now(timezone.utc).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        async with self.state_store.session_factory() as db:
+            rows = (
+                await db.execute(
+                    select(JobApplicationORM.id).where(
+                        JobApplicationORM.user_id == user_id,
+                        JobApplicationORM.status == ApplicationStatus.SUBMITTED.value,
+                        JobApplicationORM.submitted_at >= today_start,
+                    )
+                )
+            ).all()
+            return len(rows)
+
+    async def log_cold_email(
+        self,
+        *,
+        user_id: str,
+        to_email: str,
+        subject: str,
+        body: str,
+        resume_filename: str | None = None,
+        status: str = "SENT",
+        error_message: str | None = None,
+    ) -> dict[str, Any]:
+        """Persist a cold email send attempt in SQLite/PostgreSQL."""
+        async with self.state_store.session_factory() as db:
+            row = ColdEmailLogORM(
+                user_id=user_id,
+                to_email=to_email.strip().lower(),
+                subject=subject,
+                body=body,
+                resume_filename=resume_filename,
+                status=status,
+                error_message=error_message,
+            )
+            db.add(row)
+            await db.commit()
+            return {
+                "id": row.id,
+                "to_email": row.to_email,
+                "subject": row.subject,
+                "resume_filename": row.resume_filename,
+                "status": row.status,
+                "error_message": row.error_message,
+                "sent_at": row.sent_at.isoformat(),
+            }
+
+    async def list_cold_emails(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        """List recent cold emails sent by this user."""
+        async with self.state_store.session_factory() as db:
+            stmt = (
+                select(ColdEmailLogORM)
+                .where(ColdEmailLogORM.user_id == user_id)
+                .order_by(ColdEmailLogORM.sent_at.desc())
+                .limit(limit)
+            )
+            rows = (await db.execute(stmt)).scalars().all()
+            return [
+                {
+                    "id": r.id,
+                    "to_email": r.to_email,
+                    "subject": r.subject,
+                    "resume_filename": r.resume_filename,
+                    "status": r.status,
+                    "error_message": r.error_message,
+                    "sent_at": r.sent_at.isoformat(),
                 }
                 for r in rows
             ]

@@ -39,7 +39,7 @@ async def test_autonomous_web_search_adapter_classifies_ats_and_articles() -> No
         "Priya Verma\nB.Tech CSE 2027\nSkills: Python, FastAPI, PostgreSQL, Docker"
     )
     queries = build_profile_search_queries(profile)
-    assert len(queries) == 6
+    assert len(queries) >= 6
     assert any("boards.greenhouse.io" in q["query"] for q in queries)
     assert any("internshala.com" in q["query"] for q in queries)
 

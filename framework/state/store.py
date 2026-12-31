@@ -84,20 +84,52 @@ def _to_task_record(row: TaskORM) -> TaskRecord:
     )
 
 
+def normalize_database_url(database_url: str) -> tuple[str, dict[str, Any]]:
+    """Normalize SQLite/PostgreSQL/Supabase URLs for SQLAlchemy async + asyncpg."""
+    url_str = database_url.strip()
+    connect_args: dict[str, Any] = {}
+
+    if url_str.startswith("postgres://"):
+        url_str = "postgresql+asyncpg://" + url_str[len("postgres://") :]
+    elif url_str.startswith("postgresql://"):
+        url_str = "postgresql+asyncpg://" + url_str[len("postgresql://") :]
+
+    if url_str.startswith("postgresql+asyncpg://"):
+        parsed = make_url(url_str)
+        query = dict(parsed.query)
+        sslmode = query.pop("sslmode", None)
+        if sslmode and str(sslmode).lower() in ("require", "verify-ca", "verify-full"):
+            connect_args["ssl"] = "require"
+        # Supabase / PgBouncer transaction poolers break asyncpg prepared statement caching
+        host = (parsed.host or "").lower()
+        if "pooler.supabase.com" in host or parsed.port == 6543:
+            connect_args["statement_cache_size"] = 0
+        url_str = parsed.set(query=query).render_as_string(hide_password=False)
+
+    return url_str, connect_args
+
+
 class StateStore:
     """Manages durable execution state, task leases, checkpoints, and traces."""
 
     def __init__(self, database_url: str, default_owner_id: str = "local-default-user") -> None:
-        self.database_url = database_url
+        normalized_url, connect_args = normalize_database_url(database_url)
+        self.database_url = normalized_url
         self.default_owner_id = default_owner_id
-        self._is_sqlite = database_url.startswith("sqlite")
+        self._is_sqlite = normalized_url.startswith("sqlite")
 
         if self._is_sqlite:
-            url = make_url(database_url)
+            url = make_url(normalized_url)
             if url.database and url.database != ":memory:":
                 Path(url.database).parent.mkdir(parents=True, exist_ok=True)
-
-        self.engine: AsyncEngine = create_async_engine(database_url, future=True)
+            self.engine: AsyncEngine = create_async_engine(normalized_url, future=True)
+        else:
+            self.engine = create_async_engine(
+                normalized_url,
+                future=True,
+                pool_pre_ping=True,
+                connect_args=connect_args,
+            )
         if self._is_sqlite:
             @event.listens_for(self.engine.sync_engine, "connect")
             def _set_sqlite_pragmas(dbapi_conn: Any, _conn_record: Any) -> None:

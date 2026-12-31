@@ -14,7 +14,7 @@ from applications.jobscout.models import CandidateProfile, RawDiscoveredItem, So
 from applications.jobscout.sources.adapters import DiscoverySourceAdapter
 
 _ATS_HOST_RE = re.compile(
-    r"(boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|wellfound\.com|remoteok\.com|internshala\.com)",
+    r"(boards\.greenhouse\.io|job-boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|wellfound\.com|remoteok\.com|internshala\.com|myworkdayjobs\.com|jobs\.smartrecruiters\.com|bamboohr\.com|naukri\.com|linkedin\.com/jobs)",
     re.IGNORECASE,
 )
 
@@ -38,38 +38,61 @@ def _default_ddg_search(query: str, max_results: int = 8) -> list[dict[str, str]
 def build_profile_search_queries(profile: CandidateProfile) -> list[dict[str, str]]:
     """Deterministically generate targeted internet search queries from a candidate profile."""
     top_skill = profile.skills[0] if profile.skills else "python"
-    second_skill = profile.skills[1] if len(profile.skills) > 1 else "backend"
     primary_role = profile.target_roles[0] if profile.target_roles else "Software Engineer"
     loc = profile.preferred_locations[-1] if profile.preferred_locations else "India"
 
     queries = [
+        # Priority AI / ML / LLM / Agentic roles across public ATS boards
         {
             "kind": "ats",
-            "query": f"site:boards.greenhouse.io software engineer {top_skill}",
+            "query": f"site:boards.greenhouse.io (\"AI engineer\" OR \"ML engineer\" OR \"LLM\" OR \"machine learning\") {top_skill}",
         },
         {
             "kind": "ats",
-            "query": f"site:jobs.lever.co software engineer {top_skill}",
+            "query": f"site:jobs.lever.co (\"AI\" OR \"machine learning\" OR \"software engineer\") {top_skill}",
         },
         {
             "kind": "ats",
-            "query": f"site:jobs.ashbyhq.com {top_skill} {second_skill}",
+            "query": f"site:jobs.ashbyhq.com (\"AI\" OR \"LLM\" OR \"agent\" OR \"engineer\") {top_skill}",
+        },
+        {
+            "kind": "ats",
+            "query": f"site:jobs.smartrecruiters.com OR site:bamboohr.com (\"software engineer\" OR \"AI\") {loc}",
         },
         {
             "kind": "jobs",
-            "query": f"software engineer fresher {top_skill} jobs {loc}",
+            "query": f"site:wellfound.com (\"AI engineer\" OR \"ML\" OR \"software engineer\") {loc} OR remote",
+        },
+        # Full CS domain & fresher / new-grad coverage
+        {
+            "kind": "jobs",
+            "query": f"(software engineer OR backend OR fullstack OR data engineer) fresher {top_skill} jobs {loc}",
+        },
+        {
+            "kind": "jobs",
+            "query": f"site:naukri.com (\"AI engineer\" OR \"software engineer\" OR \"developer\") fresher {loc}",
+        },
+        {
+            "kind": "jobs",
+            "query": f"site:myworkdayjobs.com (\"graduate\" OR \"intern\" OR \"software engineer\" OR \"AI\") {loc}",
         },
         {
             "kind": "article",
-            "query": f"{profile.graduation_year} fresher hiring {primary_role} {loc}",
+            "query": f"{profile.graduation_year} batch off campus hiring {primary_role} {loc}",
         },
     ]
     if profile.experience_years <= 1:
-        queries.append(
-            {
-                "kind": "jobs",
-                "query": f"site:internshala.com {top_skill} internship {loc}",
-            }
+        queries.extend(
+            [
+                {
+                    "kind": "jobs",
+                    "query": f"site:internshala.com (\"AI\" OR \"machine learning\" OR {top_skill}) internship {loc}",
+                },
+                {
+                    "kind": "jobs",
+                    "query": f"(\"AI intern\" OR \"software engineering intern\" OR \"ML intern\") {profile.graduation_year} {loc} OR remote",
+                },
+            ]
         )
     return queries
 

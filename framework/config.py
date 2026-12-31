@@ -26,3 +26,7 @@ class HarnessSettings(BaseSettings):
     openrouter_reasoning_model: str = "meta-llama/llama-3.3-70b-instruct:free"
     local_model_base_url: str = "http://localhost:11434/v1"
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"
+
+    # Background autonomous discovery & apply scheduler (off by default for tests/local safety)
+    auto_schedule_enabled: bool = False
+    discovery_interval_hours: float = 6.0
