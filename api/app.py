@@ -321,6 +321,13 @@ def create_app(
             client=http_client,
         )
 
+    @app.post("/api/jobscout/telegram/noon-note")
+    async def telegram_noon_note() -> dict[str, Any]:
+        return await send_telegram_message(
+            "Vashmika: Ruk Jaana Nahi!",
+            client=http_client,
+        )
+
     @app.post("/api/benchmarks/run")
     async def run_benchmarks() -> dict[str, Any]:
         runner = HarnessBenchmarkRunner()

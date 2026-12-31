@@ -37,7 +37,7 @@ jobs:
             AUTH_HEADER="Authorization: Bearer $TOKEN"
           fi
 
-          # 3. Run discovery
+          # 3. Run discovery and auto-apply batch
           if [ -n "$AUTH_HEADER" ]; then
             curl -fsS -X POST "$BASE_URL/api/jobscout/discover" -H "$AUTH_HEADER"
             echo ""
@@ -51,4 +51,11 @@ jobs:
             curl -fsS -X POST "$BASE_URL/api/jobscout/apply-batch" \
               -H "Content-Type: application/json" \
               -d '{"dry_run": false}'
+          fi
+
+          # 4. Daily noon IST reminder (06:00 UTC = 11:30 IST, second trigger of the day)
+          HOUR_UTC=$(date -u +%H)
+          if [ "$HOUR_UTC" = "06" ]; then
+            echo ""
+            curl -fsS -X POST "$BASE_URL/api/jobscout/telegram/noon-note"
           fi
