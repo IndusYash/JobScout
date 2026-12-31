@@ -10,7 +10,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -547,6 +547,48 @@ def create_app(
     ) -> dict[str, Any]:
         saved = await job_store.save_custom_qa(user_id, body.question, body.answer)
         return saved.model_dump()
+
+    @app.post("/api/jobscout/vault/resume")
+    async def upload_resume_only(
+        file: Annotated[UploadFile, File()],
+        user_id: str = Depends(get_current_user_id),
+    ) -> dict[str, Any]:
+        """Store/replace the user's resume PDF in the database without overwriting profile fields."""
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        filename = file.filename or "resume.pdf"
+        extracted_text = ""
+        if filename.lower().endswith(".pdf"):
+            try:
+                extracted_text = extract_text_from_pdf_bytes(raw_bytes)
+            except Exception:  # noqa: BLE001 - still save the raw PDF bytes even if text extraction fails
+                extracted_text = ""
+        else:
+            extracted_text = raw_bytes.decode("utf-8", errors="ignore")
+        saved = await job_store.save_stored_resume(
+            user_id,
+            filename=filename,
+            resume_bytes=raw_bytes,
+            resume_text=extracted_text,
+        )
+        return saved.model_dump()
+
+    @app.get("/api/jobscout/vault/resume")
+    async def download_stored_resume(
+        user_id: str = Depends(get_current_user_id),
+    ) -> Response:
+        """Return the user's stored resume PDF/file for inline viewing."""
+        resume_bytes, filename = await job_store.get_stored_resume(user_id)
+        if not resume_bytes:
+            raise HTTPException(status_code=404, detail="No resume stored yet.")
+        name = filename or "resume.pdf"
+        media_type = "application/pdf" if name.lower().endswith(".pdf") else "text/plain"
+        return Response(
+            content=resume_bytes,
+            media_type=media_type,
+            headers={"Content-Disposition": f'inline; filename="{name}"'},
+        )
 
     @app.get("/api/jobscout/applications")
     async def list_applications(user_id: str = Depends(get_current_user_id)) -> list[dict[str, Any]]:

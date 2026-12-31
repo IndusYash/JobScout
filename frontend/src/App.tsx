@@ -145,6 +145,7 @@ export default function App() {
   const [projectsInput, setProjectsInput] = useState("");
   const [resumeText, setResumeText] = useState("");
   const [resumeFile, setResumeFile] = useState<File | null>(null);
+  const [savedResumeFile, setSavedResumeFile] = useState<File | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [selectedTraces, setSelectedTraces] = useState<TraceEvent[]>([]);
@@ -428,6 +429,41 @@ export default function App() {
       setQaAnswer("");
       setStatusMessage(`Saved Q&A for "${question.trim()}" to Vault.`);
     }
+  }
+
+  async function uploadResumeOnly() {
+    if (!savedResumeFile) {
+      setStatusMessage("Choose a PDF/TXT file under Saved Resume first.");
+      return;
+    }
+    setBusy(true);
+    setStatusMessage("Saving resume file (keeping your profile details unchanged)...");
+    try {
+      const form = new FormData();
+      form.append("file", savedResumeFile);
+      const res = await apiFetch("/api/jobscout/vault/resume", { method: "POST", body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMessage(`Upload failed: ${data.detail ?? "unknown error"}`);
+        return;
+      }
+      setVault(data);
+      setSavedResumeFile(null);
+      setStatusMessage(`Saved "${data.resume_filename}" for Auto-Apply & Cold Email (profile untouched).`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function viewStoredResume() {
+    const res = await apiFetch("/api/jobscout/vault/resume");
+    if (!res.ok) {
+      setStatusMessage("No resume file stored yet.");
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank", "noopener,noreferrer");
   }
 
   async function draftColdEmail(sendImmediately = false) {
@@ -1019,12 +1055,61 @@ export default function App() {
               )}
 
               <div className="grid gap-6 lg:grid-cols-5">
-                {/* Left: Resume Upload */}
-                <section className="h-fit space-y-4 rounded-lg border border-neutral-800 bg-neutral-900 p-6 lg:col-span-2">
-                  <h2 className="text-base font-semibold text-neutral-100">Import Resume</h2>
-                  <p className="text-sm text-neutral-400">
-                    Extracts skills, education, graduation batch, experience, and projects deterministically.
-                  </p>
+                {/* Left: Saved Resume + Optional Import */}
+                <div className="space-y-4 lg:col-span-2">
+                  <section className="space-y-3 rounded-lg border border-neutral-800 bg-neutral-900 p-6">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-base font-semibold text-neutral-100">Saved Resume</h2>
+                      <span
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                          vault?.has_stored_resume
+                            ? "border-emerald-800 bg-emerald-950/60 text-emerald-300"
+                            : "border-amber-800 bg-amber-950/60 text-amber-300"
+                        }`}
+                      >
+                        {vault?.has_stored_resume ? "STORED" : "NONE"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-neutral-400">
+                      Used automatically for Cold Emails and Auto-Apply. Uploading here will{" "}
+                      <strong className="text-neutral-200">not</strong> overwrite your edited profile details.
+                    </p>
+                    {vault?.has_stored_resume && (
+                      <div className="flex items-center justify-between gap-2 rounded-md border border-emerald-900/60 bg-emerald-950/30 px-3 py-2 text-sm">
+                        <span className="truncate font-mono text-xs text-emerald-200">
+                          {vault.resume_filename || "resume.pdf"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void viewStoredResume()}
+                          className="shrink-0 text-xs font-medium text-emerald-300 underline hover:text-emerald-200"
+                        >
+                          View &#8599;
+                        </button>
+                      </div>
+                    )}
+                    <input
+                      id="saved-resume-only-upload"
+                      type="file"
+                      accept=".pdf,.txt,application/pdf,text/plain"
+                      onChange={(e) => setSavedResumeFile(e.target.files?.[0] ?? null)}
+                      className="block w-full cursor-pointer rounded-md border border-dashed border-neutral-700 bg-neutral-950 p-2.5 text-xs text-neutral-300 file:mr-3 file:cursor-pointer file:rounded file:border-0 file:bg-neutral-800 file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-neutral-100 hover:file:bg-neutral-700"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || !savedResumeFile}
+                      onClick={() => void uploadResumeOnly()}
+                      className="w-full rounded-md bg-emerald-600 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      {vault?.has_stored_resume ? "Replace Saved Resume" : "Save Resume File"}
+                    </button>
+                  </section>
+
+                  <section className="h-fit space-y-4 rounded-lg border border-neutral-800 bg-neutral-900 p-6">
+                    <h2 className="text-base font-semibold text-neutral-100">Auto-Fill Profile from Resume</h2>
+                    <p className="text-xs text-neutral-400">
+                      Optional: parses skills, education, batch, and projects into the form on the right.
+                    </p>
                   <input
                     id="profile-resume-upload"
                     type="file"
@@ -1058,7 +1143,8 @@ export default function App() {
                       Extract Into Profile Only
                     </button>
                   </div>
-                </section>
+                  </section>
+                </div>
 
                 {/* Right: Structured Profile Editor */}
                 <section className="space-y-4 rounded-lg border border-neutral-800 bg-neutral-900 p-6 lg:col-span-3">
