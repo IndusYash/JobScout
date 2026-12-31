@@ -121,6 +121,19 @@ def test_matching_rejects_non_cs_and_outside_india_non_remote():
     )
     assert engine.assess(profile, worldwide_ai).eligibility_status == EligibilityStatus.ELIGIBLE
 
+    unpaid_intern = NormalizedOpportunity(
+        canonical_url="https://jobs.example/unpaid-ai",
+        content_hash="unpaid123",
+        company="ZeroPay",
+        title="AI Engineer Intern (Unpaid)",
+        description="Great learning opportunity, no stipend provided.",
+        location="Remote",
+        work_mode="remote",
+        source_url="https://jobs.example/unpaid-ai",
+        source_type=SourceType.JOB_BOARD,
+    )
+    assert engine.assess(profile, unpaid_intern).eligibility_status == EligibilityStatus.INELIGIBLE
+
 
 def test_web_search_queries_cover_all_major_sites_and_ai():
     profile = default_mmmut_2027_profile()

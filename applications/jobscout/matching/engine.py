@@ -42,6 +42,10 @@ _GLOBAL_REMOTE_RE = re.compile(
     r"\b(worldwide|anywhere|global|international|apac|asia|remote\s*global|work from anywhere)\b",
     re.IGNORECASE,
 )
+_UNPAID_RE = re.compile(
+    r"\b(unpaid|non[\s\-]?paid|no\s+stipend|without\s+stipend|without\s+pay|uncompensated|volunteer(?:ing)?\s+(?:role|intern|internship|position)|stipend\s*[:\-]?\s*(?:nil|none|n/a|0|rs\.?\s*0|inr\s*0|₹\s*0|\$\s*0))\b",
+    re.IGNORECASE,
+)
 
 
 def _tokenize(text: str) -> set[str]:
@@ -188,6 +192,11 @@ class EligibilityEngine:
                 reasons.append(
                     f"Location '{opp.location}' is outside India and not listed as remote."
                 )
+
+        # 6. Reject unpaid internships / uncompensated roles
+        if _UNPAID_RE.search(f"{opp.title}\n{opp.description}\n{opp.salary_info or ''}"):
+            ineligible = True
+            reasons.append("Excluded because listing appears to be unpaid / no stipend.")
 
         profile_summary = (
             f"{profile.degree} {profile.branch} {profile.graduation_year}. "
