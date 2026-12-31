@@ -1,3 +1,13 @@
+---
+title: JobScout
+emoji: 🧭
+colorFrom: gray
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Agentic Harness & JobScout
 
 **Agentic by architecture. Deterministic by default. Intelligent when necessary.**

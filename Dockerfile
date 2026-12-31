@@ -21,5 +21,8 @@ RUN pip install --no-cache-dir .
 
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-EXPOSE 8000
-CMD ["sh", "-c", "uvicorn api.app:app --host 0.0.0.0 --port ${PORT:-8000}"]
+RUN mkdir -p /app/data && chmod -R 777 /app/data
+
+ENV PORT=7860
+EXPOSE 7860
+CMD ["sh", "-c", "uvicorn api.app:app --host 0.0.0.0 --port ${PORT:-7860}"]
